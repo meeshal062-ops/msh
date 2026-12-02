@@ -391,10 +391,7 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
         return
     branch_code = branch_code.upper().strip()
     all_branch_codes = [c.upper().strip() for c in (all_branch_codes or []) if c.strip()]
-    clear_codes = []
-    for c in ["WH005", "B111", *all_branch_codes, branch_code]:
-        if c and c not in clear_codes:
-            clear_codes.append(c)
+    clear_codes = [c for c in ["WH005", "B111", *all_branch_codes] if c and c != branch_code]
 
     print(f"Selecting branch {branch_code}...", flush=True)
     _dismiss_onboarding_if_present(page)
@@ -469,134 +466,41 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
         page.wait_for_timeout(900)
 
     def set_checkbox(code: str, desired: bool) -> dict:
-        """Set checkbox for a store row using real mouse coordinates."""
+        """Set checkbox for a store row using direct DOM click."""
+        _dismiss_onboarding_if_present(page)
         result = page.evaluate(
             """({code, desired}) => {
-                const c = String(code).toLowerCase();
-                const dialogContainers = Array.from(document.querySelectorAll(
-                    'mat-dialog-container, [role="dialog"], resto-store-picker-dialog, .store-picker-dialog, .cdk-overlay-pane, .mat-drawer.mat-drawer-opened, .mat-drawer'
-                )).filter(d => {
-                    const r = d.getBoundingClientRect();
-                    const s = window.getComputedStyle(d);
-                    const text = (d.innerText || '');
-                    return (text.includes('Selected ') || text.includes('Stores') || text.includes('Store') || text.includes('Apply') || text.includes('WH005') || text.includes('B01')) &&
-                        r.width > 50 && r.height > 50 && s.display !== 'none' && s.visibility !== 'hidden';
-                });
-                const searchRoot = dialogContainers[0] || document;
+                const c = String(code).toUpperCase().trim();
+                const dlgs = Array.from(document.querySelectorAll('mat-dialog-container, resto-store-picker-dialog, [role="dialog"], .store-picker-dialog, .mat-drawer.mat-drawer-opened, .mat-drawer'));
+                const dlg = dlgs.find(d => (d.innerText || '').includes('Stores') || (d.innerText || '').includes('Selected '));
+                const root = dlg || document;
 
-                const all = Array.from(searchRoot.querySelectorAll('div,li,section,mat-checkbox,label,span,mat-list-item,tr'));
-                let rows = all.map(e => {
-                    const text = (e.innerText || '').trim();
-                    const r = e.getBoundingClientRect();
-                    const style = window.getComputedStyle(e);
-                    const visible = r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
-                    return {e, text, r, area: r.width * r.height, visible};
-                }).filter(o => {
-                    if (!o.visible) return false;
-                    const txt = o.text.toLowerCase();
-                    if (txt.includes('no results') || txt.includes('not found') || txt.includes('لا توجد نتائج')) return false;
-                    const hasCode = txt.includes(c);
-                    return hasCode && o.area > 50 && o.area < 250000 && o.r.height >= 14 && o.r.height <= 120;
+                const all = Array.from(root.querySelectorAll('resto-store-list-item, .store-list-item, mat-list-item, tr, [role="row"], li, div'));
+                const match = all.find(r => {
+                    const t = (r.innerText || '').toUpperCase();
+                    const rect = r.getBoundingClientRect();
+                    return t.includes(c) && rect.width > 50 && rect.height > 10 && rect.height < 90;
                 });
+                if (!match) return {found: false, reason: 'row_not_found'};
 
-                rows.sort((a,b) => {
-                    const as = a.text.toLowerCase().startsWith(c) ? 0 : 1;
-                    const bs = b.text.toLowerCase().startsWith(c) ? 0 : 1;
-                    if (as !== bs) return as - bs;
-                    return b.r.width - a.r.width;
-                });
-                const row = rows[0];
-                if (!row) return {found: false, changed: false, reason: 'row_not_found'};
-                row.e.scrollIntoView({block: 'center', inline: 'center'});
-                const rr = row.e.getBoundingClientRect();
-
-                // Find checkbox visually aligned with the row or inside it.
-                const boxes = Array.from(searchRoot.querySelectorAll('input[type="checkbox"], [role="checkbox"], mat-checkbox, .mat-mdc-checkbox, mat-pseudo-checkbox, .mat-checkbox, .mdc-checkbox'))
-                    .map(e => {
-                        const r = e.getBoundingClientRect();
-                        const style = window.getComputedStyle(e);
-                        return {e, r, visible: r.width > 0 && r.height > 0 && style.display !== 'none' && style.visibility !== 'hidden', area: r.width * r.height};
-                    })
-                    .filter(o => o.visible && (row.e.contains(o.e) || Math.abs((o.r.y + o.r.height / 2) - (rr.y + rr.height / 2)) < 32));
-
-                boxes.sort((a, b) => {
-                    const inA = row.e.contains(a.e) ? 0 : 1;
-                    const inB = row.e.contains(b.e) ? 0 : 1;
-                    if (inA !== inB) return inA - inB;
-                    const as = (a.r.width <= 45 && a.r.height <= 45) ? 0 : 1;
-                    const bs = (b.r.width <= 45 && b.r.height <= 45) ? 0 : 1;
-                    if (as !== bs) return as - bs;
-                    if (a.area !== b.area) return a.area - b.area;
-                    return a.r.x - b.r.x;
-                });
-                const box = boxes[0];
+                const cb = match.querySelector('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], [role="checkbox"], .mdc-checkbox, mat-pseudo-checkbox') || match;
 
                 let checked = false;
-                if (box) {
-                    const e = box.e;
-                    if ('checked' in e) checked = !!e.checked;
-                    else if (e.getAttribute('aria-checked') != null) checked = e.getAttribute('aria-checked') === 'true';
-                    else checked = /checked|selected|mat-mdc-checkbox-checked|mdc-checkbox--selected|mat-checkbox-checked/.test(String(e.className || '')) || !!e.querySelector('input:checked,.mdc-checkbox--selected,.mat-mdc-checkbox-checked,.mat-checkbox-checked');
-                } else {
-                    checked = /checked|selected|mat-mdc-checkbox-checked|mdc-checkbox--selected/.test(String(row.e.className || '')) || !!row.e.querySelector('input:checked,.mdc-checkbox--selected,.mat-mdc-checkbox-checked');
+                const input = match.querySelector('input[type="checkbox"]');
+                if (input) checked = !!input.checked;
+                else if (cb.getAttribute('aria-checked') != null) checked = cb.getAttribute('aria-checked') === 'true';
+                else checked = /checked|selected|mat-mdc-checkbox-checked/.test(cb.className || '') || /checked|selected/.test(match.className || '');
+
+                if (checked !== desired) {
+                    cb.click();
+                    return {found: true, desired, wasChecked: checked, clicked: true, text: (match.innerText || '').slice(0, 80)};
                 }
-                return {
-                    found: true,
-                    desired,
-                    checked,
-                    needsClick: checked !== desired,
-                    text: row.text.slice(0, 120),
-                    row: {x: rr.x, y: rr.y, w: rr.width, h: rr.height},
-                    box: box ? {x: box.r.x, y: box.r.y, w: box.r.width, h: box.r.height} : null,
-                    boxes: boxes.slice(0, 3).map(o => ({x: o.r.x, y: o.r.y, w: o.r.width, h: o.r.height}))
-                };
+                return {found: true, desired, wasChecked: checked, clicked: false, text: (match.innerText || '').slice(0, 80)};
             }""",
             {"code": code, "desired": desired},
         )
-        print(f"{branch_code}: inspect {code} -> {desired}: {result}", flush=True)
-        if result.get("found") and result.get("needsClick"):
-            box = result.get("box")
-            row = result.get("row") or {}
-            if box:
-                cx = float(box["x"]) + float(box["w"]) / 2
-                cy = float(box["y"]) + float(box["h"]) / 2
-            else:
-                # Checkbox is at the left side of the row.
-                cx = float(row.get("x", 1490)) + 14
-                cy = float(row.get("y", 500)) + float(row.get("h", 44)) / 2
-            print(f"{branch_code}: mouse clicking checkbox for {code} at ({cx:.1f},{cy:.1f})", flush=True)
-            page.mouse.click(cx, cy)
-            page.wait_for_timeout(500)
-
-            # Check if it toggled; only click fallback if state did not change
-            still_needs = page.evaluate("""({code, desired}) => {
-                const c = String(code).toLowerCase();
-                const all = Array.from(document.querySelectorAll('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], tr, div, li, [role="row"]'));
-                const match = all.find(e => (e.innerText || '').toLowerCase().includes(c) && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 100);
-                if (!match) return false;
-                const cb = match.querySelector('input[type="checkbox"]') || match.querySelector('mat-checkbox') || match;
-                let checked = false;
-                if ('checked' in cb) checked = !!cb.checked;
-                else if (cb.getAttribute('aria-checked') != null) checked = cb.getAttribute('aria-checked') === 'true';
-                else checked = /checked|selected|mat-mdc-checkbox-checked/.test(cb.className || '');
-                return checked !== desired;
-            }""", {"code": code, "desired": desired})
-
-            if still_needs:
-                print(f"{branch_code}: mouse click did not change {code}; triggering JS fallback click", flush=True)
-                page.evaluate("""({code}) => {
-                    const c = String(code).toLowerCase();
-                    const all = Array.from(document.querySelectorAll('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], tr, div, li, [role="row"]'));
-                    const match = all.find(e => (e.innerText || '').toLowerCase().includes(c) && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 100);
-                    if (match) {
-                        const cb = match.querySelector('input[type="checkbox"]') || match.querySelector('mat-checkbox') || match;
-                        cb.click();
-                    }
-                }""", {"code": code})
-                page.wait_for_timeout(500)
-            result["changed"] = True
-        else:
-            result["changed"] = False
+        print(f"{branch_code}: set_checkbox {code} -> {desired}: {result}", flush=True)
+        page.wait_for_timeout(600)
         return result
 
     try:
