@@ -551,11 +551,25 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
 
         _debug_dump(page, f"branch_{branch_code}_select_location_opened")
 
-        # Clear known stores first, then tick the requested one.
-        for code in clear_codes:
-            search_store(code)
-            set_checkbox(code, False)
+        # 1. Uncheck any currently checked stores in the dialog
+        uncheck_res = page.evaluate("""() => {
+            const dlgs = Array.from(document.querySelectorAll('mat-dialog-container, resto-store-picker-dialog, [role="dialog"], .store-picker-dialog, .mat-drawer.mat-drawer-opened, .mat-drawer'));
+            const dlg = dlgs.find(d => (d.innerText || '').includes('Stores') || (d.innerText || '').includes('Selected '));
+            if (!dlg) return {ok: false};
+            const checkedBoxes = Array.from(dlg.querySelectorAll('mat-checkbox.mat-mdc-checkbox-checked, mat-checkbox.mat-checkbox-checked, input[type="checkbox"]:checked, [aria-checked="true"]'));
+            for (const cb of checkedBoxes) {
+                cb.click();
+            }
+            return {ok: true, uncheckedCount: checkedBoxes.length};
+        }""")
+        print(f"{branch_code}: uncheck existing stores: {uncheck_res}", flush=True)
+        page.wait_for_timeout(600)
+
+        # 2. Search for the target branch
         search_store(branch_code)
+        page.wait_for_timeout(800)
+
+        # 3. Check the target branch in the search results
         selected = set_checkbox(branch_code, True)
         if not selected.get("found"):
             # Fallback: clear search and try scrolling container
