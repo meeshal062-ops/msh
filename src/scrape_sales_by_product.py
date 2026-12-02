@@ -312,47 +312,68 @@ def _ensure_storeops_menu_visible(page: Page) -> None:
 
 def _open_sales_by_product(page: Page, settings: Settings) -> None:
     print("Opening Reports -> Sales by Product...", flush=True)
-    _ensure_storeops_menu_visible(page)
+    _dismiss_onboarding_if_present(page)
 
-    # If already on Sales by Product, do not re-navigate
+    # Only skip if the actual Sales by Product report table columns are already rendered
     try:
         body_now = page.locator("body").inner_text(timeout=2500)
     except Exception:
         body_now = ""
-    if "Sales by Product" in body_now and ("Gross Sales after Discount" in body_now or "Data not found" in body_now or "Period:" in body_now):
-        print("Sales by Product is already open.", flush=True)
+    if "Gross Sales after Discount" in body_now and "Avg. order amount" in body_now:
+        print("Sales by Product report table is already open and active.", flush=True)
         return
 
-    # Try clicking main menu: Business or Routine Restaurant Operations
-    for menu_title in ["Business", settings.syrve_main_menu_text, "Routine Restaurant Ope", "Routine Restaurant Operations"]:
+    _ensure_storeops_menu_visible(page)
+
+    # 1. First try clicking Sales by Product directly in the sidebar menu
+    opened = False
+    for selector in [
+        "mat-list-item:has-text('Sales by Product')",
+        ".menu-item:has-text('Sales by Product')",
+        "a:has-text('Sales by Product')",
+        "button:has-text('Sales by Product')",
+        "[role='menuitem']:has-text('Sales by Product')",
+        ".sidebar-item:has-text('Sales by Product')",
+    ]:
         try:
-            _click_text_robust(page, [menu_title], timeout=4000)
-            page.wait_for_timeout(800)
-            break
+            loc = page.locator(selector).first
+            if loc.is_visible(timeout=1000):
+                loc.click(timeout=3000, force=True)
+                page.wait_for_timeout(2000)
+                opened = True
+                print(f"Clicked Sales by Product using selector {selector}", flush=True)
+                break
+        except Exception:
+            continue
+
+    if not opened:
+        # Try finding and clicking menu item via text search
+        try:
+            _click_text_robust(page, ["Sales by Product", "مبيعات الأصناف"], timeout=6000)
+            opened = True
         except Exception:
             pass
 
-    # Expand Reports / Reports 2.0
-    for section_title in ["Reports", "Reports 2.0", "التقارير"]:
-        try:
-            _click_text_robust(page, [section_title], timeout=4000)
-            page.wait_for_timeout(800)
-            break
-        except Exception:
-            pass
+    if not opened:
+        # Expand Business / Routine Restaurant Operations, then Reports, then Sales by Product
+        for menu_title in ["Business", settings.syrve_main_menu_text, "Routine Restaurant Ope", "Routine Restaurant Operations"]:
+            try:
+                _click_text_robust(page, [menu_title], timeout=3000)
+                page.wait_for_timeout(800)
+                break
+            except Exception:
+                pass
 
-    # Click Sales by Product
-    try:
-        _click_text_robust(page, ["Sales by Product", "مبيعات الأصناف"], timeout=8000)
-    except Exception as exc:
-        print(f"Sales by Product menu click failed once: {exc}. Retrying after expanding menu...", flush=True)
-        _ensure_storeops_menu_visible(page)
-        try:
-            _click_text_robust(page, ["Reports", "Reports 2.0"], timeout=4000)
-            page.wait_for_timeout(800)
-        except Exception:
-            pass
+        for section_title in ["Reports", "Reports 2.0", "التقارير"]:
+            try:
+                _click_text_robust(page, [section_title], timeout=3000)
+                page.wait_for_timeout(800)
+                break
+            except Exception:
+                pass
+
         _click_text_robust(page, ["Sales by Product", "مبيعات الأصناف"], timeout=10000)
+
     page.wait_for_timeout(4000)
 
     # Click report refresh button if present.
