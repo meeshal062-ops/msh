@@ -9,7 +9,7 @@ import pandas as pd
 from playwright.sync_api import sync_playwright, Page
 
 from config import Settings
-from scrape_key_metrics import _login_if_needed, _select_branch, _click_text_robust, _debug_dump
+from scrape_key_metrics import _login_if_needed, _select_branch, _click_text_robust, _debug_dump, _dismiss_onboarding_if_present
 
 
 @dataclass

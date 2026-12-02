@@ -568,20 +568,13 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
             "[data-qa='store-selector']",
         ]:
             try:
-                loc = page.locator(selector).first
-                if loc.is_visible(timeout=1000):
-                    loc.click(timeout=3000, force=True)
-                    page.wait_for_timeout(1800)
-                    is_open = page.evaluate("""() => {
-                        const dlg = document.querySelector('mat-dialog-container, resto-store-picker-dialog, [role="dialog"], .store-picker-dialog, .mat-drawer.mat-drawer-opened');
-                        if (dlg) return true;
-                        const text = document.body.innerText || '';
-                        return text.includes('Selected ') && (text.includes('Apply') || text.includes('CLOSE') || text.includes('All'));
-                    }""")
-                    if is_open:
-                        opened = True
-                        print(f"{branch_code}: opened selector using {selector}", flush=True)
-                        break
+                page.locator(selector).first.click(timeout=3000, force=True)
+                page.wait_for_timeout(2000)
+                body_text = page.locator("body").inner_text(timeout=3000)
+                if any(k in body_text for k in ["Store", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
+                    opened = True
+                    print(f"{branch_code}: opened selector using {selector}", flush=True)
+                    break
             except Exception as exc:
                 print(f"{branch_code}: selector {selector} did not open location page: {exc}", flush=True)
 
