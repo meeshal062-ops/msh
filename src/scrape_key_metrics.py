@@ -340,16 +340,33 @@ def _dismiss_onboarding_if_present(page: Page) -> None:
     """Dismiss any Syrve update / onboarding popup (e.g. 'Menu updated', 'Next', 'Got it')."""
     try:
         page.evaluate("""() => {
-            const btns = Array.from(document.querySelectorAll('button, .mat-button, [role="button"], span'));
-            for (const b of btns) {
-                const t = (b.innerText || '').trim().toLowerCase();
-                if (['next', 'got it', 'dismiss', 'close', 'skip', 'حسناً', 'التالي', 'إغلاق'].includes(t)) {
+            // 1. Click Next/Got it/Close in a loop to cleanly step through any multi-step tour
+            for (let i = 0; i < 6; i++) {
+                const btns = Array.from(document.querySelectorAll('button, .mat-button, [role="button"], a, span, div'));
+                const nextBtn = btns.find(b => {
+                    const t = (b.innerText || '').trim().toLowerCase();
                     const r = b.getBoundingClientRect();
-                    if (r.width > 0 && r.height > 0) {
-                        b.click();
-                    }
+                    return r.width > 0 && r.height > 0 && ['next', 'got it', 'dismiss', 'close', 'skip', 'done', 'finish', 'حسناً', 'التالي', 'إغلاق', 'تم'].some(k => t.startsWith(k));
+                });
+                if (nextBtn) {
+                    nextBtn.click();
                 }
             }
+            // 2. Remove any remaining onboarding dialogs and backdrops completely from DOM
+            document.querySelectorAll('mat-dialog-container, .cdk-overlay-pane, [role="dialog"]').forEach(el => {
+                const text = (el.innerText || '');
+                if (text.includes('Menu updated') || text.includes('New section structure') || text.includes('Search is now easier') || text.includes('Search for a page')) {
+                    const pane = el.closest('.cdk-overlay-pane') || el;
+                    pane.remove();
+                }
+            });
+            // Remove lingering backdrops if no real store dialog is open
+            document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => {
+                const hasStoreDialog = !!document.querySelector('.resto-store-picker-dialog, resto-store-picker-dialog, mat-dialog-container:has-text("Stores"), mat-dialog-container:has-text("Selected ")');
+                if (!hasStoreDialog) {
+                    b.remove();
+                }
+            });
         }""")
     except Exception:
         pass
@@ -542,7 +559,23 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
                 cy = float(row.get("y", 500)) + float(row.get("h", 44)) / 2
             print(f"{branch_code}: mouse clicking checkbox for {code} at ({cx:.1f},{cy:.1f})", flush=True)
             page.mouse.click(cx, cy)
-            page.wait_for_timeout(900)
+            page.wait_for_timeout(600)
+
+            # Fallback DOM click to ensure Angular triggers change event
+            page.evaluate("""({code, desired}) => {
+                const c = String(code).toLowerCase();
+                const all = Array.from(document.querySelectorAll('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], tr, div, li, [role="row"], .store-row'));
+                const match = all.find(e => {
+                    const t = (e.innerText || '').toLowerCase();
+                    const r = e.getBoundingClientRect();
+                    return t.includes(c) && r.width > 0 && r.height > 0 && r.height < 100;
+                });
+                if (match) {
+                    const cb = match.querySelector('input[type="checkbox"], mat-checkbox, .mat-mdc-checkbox, .mdc-checkbox') || match;
+                    cb.click();
+                }
+            }""", {"code": code, "desired": desired})
+            page.wait_for_timeout(600)
             result["changed"] = True
         else:
             result["changed"] = False
