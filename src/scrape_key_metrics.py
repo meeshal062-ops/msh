@@ -336,6 +336,25 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
         target_date = target_date - timedelta(days=1)
     return target_date.strftime("%Y-%m-%d")
 
+def _dismiss_onboarding_if_present(page: Page) -> None:
+    """Dismiss any Syrve update / onboarding popup (e.g. 'Menu updated', 'Next', 'Got it')."""
+    try:
+        page.evaluate("""() => {
+            const btns = Array.from(document.querySelectorAll('button, .mat-button, [role="button"], span'));
+            for (const b of btns) {
+                const t = (b.innerText || '').trim().toLowerCase();
+                if (['next', 'got it', 'dismiss', 'close', 'skip', 'حسناً', 'التالي', 'إغلاق'].includes(t)) {
+                    const r = b.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0) {
+                        b.click();
+                    }
+                }
+            }
+        }""")
+    except Exception:
+        pass
+
+
 def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | None = None) -> None:
     """Select exactly one store/branch in Syrve's multi-select Store drawer or Modal dialog.
 
@@ -354,51 +373,46 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
             clear_codes.append(c)
 
     print(f"Selecting branch {branch_code}...", flush=True)
+    _dismiss_onboarding_if_present(page)
 
     def search_store(code: str) -> None:
         ok = page.evaluate(
             """(code) => {
                 const dialogContainers = Array.from(document.querySelectorAll(
-                    'mat-dialog-container, [role="dialog"], resto-store-picker-dialog, resto-store-selector, .mat-drawer, .cdk-overlay-pane, .store-picker-dialog, .store-picker'
+                    'mat-dialog-container, [role="dialog"], resto-store-picker-dialog, .store-picker-dialog, .cdk-overlay-pane, .mat-drawer.mat-drawer-opened, .mat-drawer'
                 )).filter(c => {
                     const r = c.getBoundingClientRect();
                     const s = window.getComputedStyle(c);
-                    return r.width > 50 && r.height > 50 && s.display !== 'none' && s.visibility !== 'hidden';
+                    const text = (c.innerText || '');
+                    const isStoreModal = text.includes('Selected ') || text.includes('Stores') || text.includes('Store') || text.includes('Apply') || text.includes('WH005') || text.includes('B01');
+                    return isStoreModal && r.width > 50 && r.height > 50 && s.display !== 'none' && s.visibility !== 'hidden';
                 });
 
-                const inputs = Array.from(document.querySelectorAll('input'));
-                const visible = inputs.filter(i => {
-                    const r = i.getBoundingClientRect();
-                    const style = window.getComputedStyle(i);
-                    return r.width > 20 && r.height > 10 && style.visibility !== 'hidden' && style.display !== 'none' && !i.disabled && !i.readOnly;
-                });
-
-                if (visible.length === 0) return {ok: false, count: 0, visible: 0};
-
-                const scored = visible.map(i => {
-                    let score = 0;
-                    const r = i.getBoundingClientRect();
-                    const attr = (i.placeholder + ' ' + (i.getAttribute('aria-label') || '') + ' ' + i.className + ' ' + i.id + ' ' + i.type).toLowerCase();
-
-                    for (const c of dialogContainers) {
-                        if (c.contains(i)) {
-                            score += 2000;
-                            break;
-                        }
+                let input = null;
+                for (const dlg of dialogContainers) {
+                    const inputs = Array.from(dlg.querySelectorAll('input')).filter(i => {
+                        const r = i.getBoundingClientRect();
+                        const s = window.getComputedStyle(i);
+                        return r.width > 20 && r.height > 10 && s.visibility !== 'hidden' && s.display !== 'none' && !i.disabled && !i.readOnly;
+                    });
+                    if (inputs.length > 0) {
+                        input = inputs[0];
+                        break;
                     }
+                }
 
-                    if (attr.includes('search') || attr.includes('بحث') || attr.includes('filter') || attr.includes('store') || attr.includes('stores')) {
-                        score += 1000;
-                    }
+                if (!input) {
+                    const allInputs = Array.from(document.querySelectorAll('input')).filter(i => {
+                        const r = i.getBoundingClientRect();
+                        const s = window.getComputedStyle(i);
+                        const attr = (i.placeholder + ' ' + (i.getAttribute('aria-label') || '') + ' ' + i.className + ' ' + i.id).toLowerCase();
+                        if (attr.includes('global') || attr.includes('quick-search') || i.closest('.search-container') || i.closest('.global-search')) return false;
+                        return r.width > 20 && r.height > 10 && s.visibility !== 'hidden' && s.display !== 'none' && !i.disabled && !i.readOnly;
+                    });
+                    input = allInputs[0];
+                }
 
-                    if (r.width >= 80) score += 100;
-                    if (r.y > 0 && r.y < 450) score += 50;
-
-                    return {input: i, score, rect: r, placeholder: i.placeholder, cls: i.className};
-                });
-
-                scored.sort((a, b) => b.score - a.score);
-                const input = scored[0].input;
+                if (!input) return {ok: false, count: 0, visible: 0};
 
                 input.focus();
                 const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
@@ -421,7 +435,7 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
                     input.dispatchEvent(new Event('change', {bubbles: true}));
                     input.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true, key: 'Enter'}));
                 }
-                return {ok: true, count: inputs.length, visible: visible.length, matchedInput: input.placeholder || input.className, topScore: scored[0].score};
+                return {ok: true, matchedInput: input.placeholder || input.className};
             }""",
             code,
         )
@@ -435,17 +449,32 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
         result = page.evaluate(
             """({code, desired}) => {
                 const c = String(code).toLowerCase();
-                const all = Array.from(document.querySelectorAll('div,li,section,mat-checkbox,label,span,mat-list-item,tr'));
+                const dialogContainers = Array.from(document.querySelectorAll(
+                    'mat-dialog-container, [role="dialog"], resto-store-picker-dialog, .store-picker-dialog, .cdk-overlay-pane, .mat-drawer.mat-drawer-opened, .mat-drawer'
+                )).filter(d => {
+                    const r = d.getBoundingClientRect();
+                    const s = window.getComputedStyle(d);
+                    const text = (d.innerText || '');
+                    return (text.includes('Selected ') || text.includes('Stores') || text.includes('Store') || text.includes('Apply') || text.includes('WH005') || text.includes('B01')) &&
+                        r.width > 50 && r.height > 50 && s.display !== 'none' && s.visibility !== 'hidden';
+                });
+                const searchRoot = dialogContainers[0] || document;
+
+                const all = Array.from(searchRoot.querySelectorAll('div,li,section,mat-checkbox,label,span,mat-list-item,tr'));
                 let rows = all.map(e => {
                     const text = (e.innerText || '').trim();
                     const r = e.getBoundingClientRect();
                     const style = window.getComputedStyle(e);
                     const visible = r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
                     return {e, text, r, area: r.width * r.height, visible};
-                }).filter(o =>
-                    o.visible && o.text.toLowerCase().includes(c) &&
-                    o.area > 50 && o.area < 250000 && o.r.height >= 14 && o.r.height <= 120
-                );
+                }).filter(o => {
+                    if (!o.visible) return false;
+                    const txt = o.text.toLowerCase();
+                    if (txt.includes('no results') || txt.includes('not found') || txt.includes('لا توجد نتائج')) return false;
+                    const hasCode = txt.includes(c);
+                    return hasCode && o.area > 50 && o.area < 250000 && o.r.height >= 14 && o.r.height <= 120;
+                });
+
                 rows.sort((a,b) => {
                     const as = a.text.toLowerCase().startsWith(c) ? 0 : 1;
                     const bs = b.text.toLowerCase().startsWith(c) ? 0 : 1;
@@ -458,7 +487,7 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
                 const rr = row.e.getBoundingClientRect();
 
                 // Find checkbox visually aligned with the row or inside it.
-                const boxes = Array.from(document.querySelectorAll('input[type="checkbox"], [role="checkbox"], mat-checkbox, .mat-mdc-checkbox, mat-pseudo-checkbox, .mat-checkbox, .mdc-checkbox'))
+                const boxes = Array.from(searchRoot.querySelectorAll('input[type="checkbox"], [role="checkbox"], mat-checkbox, .mat-mdc-checkbox, mat-pseudo-checkbox, .mat-checkbox, .mdc-checkbox'))
                     .map(e => {
                         const r = e.getBoundingClientRect();
                         const style = window.getComputedStyle(e);
@@ -524,18 +553,56 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
         _debug_dump(page, f"branch_{branch_code}_before_click")
 
         print(f"{branch_code}: opening location selector...", flush=True)
+        _dismiss_onboarding_if_present(page)
+
         opened = False
-        for selector in ["resto-store-selector .store-picker", ".store-picker", "resto-store-selector", ".store-name", "[data-cy='store-picker']"]:
+        for selector in [
+            "resto-store-selector .store-picker",
+            "resto-store-selector",
+            ".store-picker",
+            "button:has(mat-icon:has-text('storefront'))",
+            "mat-icon:has-text('storefront')",
+            ".storefront",
+            ".store-name",
+            "[data-cy='store-picker']",
+            "[data-qa='store-selector']",
+        ]:
             try:
-                page.locator(selector).first.click(timeout=4000, force=True)
-                page.wait_for_timeout(1800)
-                body_text = page.locator("body").inner_text(timeout=3000)
-                if any(k in body_text for k in ["Store", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005"]):
-                    opened = True
-                    print(f"{branch_code}: opened selector using {selector}", flush=True)
-                    break
+                loc = page.locator(selector).first
+                if loc.is_visible(timeout=1000):
+                    loc.click(timeout=3000, force=True)
+                    page.wait_for_timeout(1800)
+                    is_open = page.evaluate("""() => {
+                        const dlg = document.querySelector('mat-dialog-container, resto-store-picker-dialog, [role="dialog"], .store-picker-dialog, .mat-drawer.mat-drawer-opened');
+                        if (dlg) return true;
+                        const text = document.body.innerText || '';
+                        return text.includes('Selected ') && (text.includes('Apply') || text.includes('CLOSE') || text.includes('All'));
+                    }""")
+                    if is_open:
+                        opened = True
+                        print(f"{branch_code}: opened selector using {selector}", flush=True)
+                        break
             except Exception as exc:
                 print(f"{branch_code}: selector {selector} did not open location page: {exc}", flush=True)
+
+        if not opened:
+            # Fallback: click storefront element via JS
+            try:
+                clicked_js = page.evaluate("""() => {
+                    const all = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
+                    const storeIcon = all.find(e => (e.innerText || '').trim() === 'storefront' && e.getBoundingClientRect().width > 0);
+                    if (storeIcon) {
+                        (storeIcon.closest('button') || storeIcon.closest('.store-picker') || storeIcon.parentElement || storeIcon).click();
+                        return true;
+                    }
+                    return false;
+                }""")
+                if clicked_js:
+                    page.wait_for_timeout(2000)
+                    opened = True
+            except Exception:
+                pass
+
         if not opened:
             raise RuntimeError("Location selector did not open; cannot choose branch")
 
