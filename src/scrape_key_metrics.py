@@ -566,23 +566,34 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
                 cy = float(row.get("y", 500)) + float(row.get("h", 44)) / 2
             print(f"{branch_code}: mouse clicking checkbox for {code} at ({cx:.1f},{cy:.1f})", flush=True)
             page.mouse.click(cx, cy)
-            page.wait_for_timeout(600)
+            page.wait_for_timeout(500)
 
-            # Fallback DOM click to ensure Angular triggers change event
-            page.evaluate("""({code, desired}) => {
+            # Check if it toggled; only click fallback if state did not change
+            still_needs = page.evaluate("""({code, desired}) => {
                 const c = String(code).toLowerCase();
-                const all = Array.from(document.querySelectorAll('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], tr, div, li, [role="row"], .store-row'));
-                const match = all.find(e => {
-                    const t = (e.innerText || '').toLowerCase();
-                    const r = e.getBoundingClientRect();
-                    return t.includes(c) && r.width > 0 && r.height > 0 && r.height < 100;
-                });
-                if (match) {
-                    const cb = match.querySelector('input[type="checkbox"], mat-checkbox, .mat-mdc-checkbox, .mdc-checkbox') || match;
-                    cb.click();
-                }
+                const all = Array.from(document.querySelectorAll('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], tr, div, li, [role="row"]'));
+                const match = all.find(e => (e.innerText || '').toLowerCase().includes(c) && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 100);
+                if (!match) return false;
+                const cb = match.querySelector('input[type="checkbox"]') || match.querySelector('mat-checkbox') || match;
+                let checked = false;
+                if ('checked' in cb) checked = !!cb.checked;
+                else if (cb.getAttribute('aria-checked') != null) checked = cb.getAttribute('aria-checked') === 'true';
+                else checked = /checked|selected|mat-mdc-checkbox-checked/.test(cb.className || '');
+                return checked !== desired;
             }""", {"code": code, "desired": desired})
-            page.wait_for_timeout(600)
+
+            if still_needs:
+                print(f"{branch_code}: mouse click did not change {code}; triggering JS fallback click", flush=True)
+                page.evaluate("""({code}) => {
+                    const c = String(code).toLowerCase();
+                    const all = Array.from(document.querySelectorAll('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], tr, div, li, [role="row"]'));
+                    const match = all.find(e => (e.innerText || '').toLowerCase().includes(c) && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 100);
+                    if (match) {
+                        const cb = match.querySelector('input[type="checkbox"]') || match.querySelector('mat-checkbox') || match;
+                        cb.click();
+                    }
+                }""", {"code": code})
+                page.wait_for_timeout(500)
             result["changed"] = True
         else:
             result["changed"] = False
