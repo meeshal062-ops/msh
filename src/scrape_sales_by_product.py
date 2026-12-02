@@ -314,13 +314,22 @@ def _open_sales_by_product(page: Page, settings: Settings) -> None:
     print("Opening Reports -> Sales by Product...", flush=True)
     _dismiss_onboarding_if_present(page)
 
-    # Only skip if the actual Sales by Product report table columns are already rendered
+    # Check if Sales by Product is already the active report view
     try:
-        body_now = page.locator("body").inner_text(timeout=2500)
+        is_active = page.evaluate("""() => {
+            const h = Array.from(document.querySelectorAll('h1, h2, h3, .page-title, .report-title, [data-qa="report-name"], mat-card-title, .header-title'));
+            if (h.some(el => (el.innerText || '').includes('Sales by Product') || (el.innerText || '').includes('مبيعات الأصناف'))) return true;
+            const main = document.querySelector('main, .main-content, resto-app-content, .router-outlet-container, resto-sales-by-product, resto-report-page');
+            if (main && (main.innerText || '').includes('Sales by Product')) return true;
+            const body = document.body.innerText || '';
+            if (body.includes('Gross Sales after Discount') && body.includes('Avg. order amount')) return true;
+            return false;
+        }""")
     except Exception:
-        body_now = ""
-    if "Gross Sales after Discount" in body_now and "Avg. order amount" in body_now:
-        print("Sales by Product report table is already open and active.", flush=True)
+        is_active = False
+
+    if is_active:
+        print("Sales by Product report is already open and active on screen.", flush=True)
         return
 
     _ensure_storeops_menu_visible(page)
@@ -615,8 +624,9 @@ def scrape_sales_by_product(settings: Settings, output_dir: Path) -> tuple[Path,
             print(f"Initial open sales by product warning: {exc}", flush=True)
 
         for branch_code in branch_codes:
-            _select_branch(page, branch_code, branch_codes)
+            print(f"\n--- Processing branch {branch_code} ---", flush=True)
             _open_sales_by_product(page, settings)
+            _select_branch(page, branch_code, branch_codes)
             # Opening/changing reports can reset the date, so force previous business day here.
             _set_previous_business_date(page, settings)
             # Refresh report data after changing the date and wait for values.

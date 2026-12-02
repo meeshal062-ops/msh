@@ -623,13 +623,13 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
         closed = False
         for locator in [
             page.get_by_role("button", name=re.compile(r"^(apply|تطبيق)$", re.I)),
-            page.get_by_role("button", name=re.compile(r"^(close|إغلاق)$", re.I)),
-            page.get_by_text("Apply", exact=True),
-            page.get_by_text("APPLY", exact=True),
-            page.get_by_text("تطبيق", exact=True),
             page.locator("button:has-text('Apply')"),
             page.locator("button:has-text('APPLY')"),
             page.locator("button:has-text('تطبيق')"),
+            page.get_by_text("Apply", exact=True),
+            page.get_by_text("APPLY", exact=True),
+            page.get_by_text("تطبيق", exact=True),
+            page.get_by_role("button", name=re.compile(r"^(close|إغلاق)$", re.I)),
             page.get_by_text("CLOSE", exact=True),
             page.get_by_text("Close", exact=True),
             page.locator("button:has-text('CLOSE')"),
@@ -663,10 +663,28 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
             except Exception:
                 pass
 
-        if not closed:
-            # Bottom-left of drawer close button in screenshot.
-            page.mouse.click(1535, 1040)
-        page.wait_for_timeout(5000)
+        page.wait_for_timeout(2000)
+        # Ensure modal/dialog/drawer is closed
+        for _ in range(5):
+            dialog_open = page.evaluate("""() => {
+                const dlg = document.querySelector('mat-dialog-container, resto-store-picker-dialog, [role="dialog"], .store-picker-dialog, .mat-drawer.mat-drawer-opened');
+                if (dlg && dlg.getBoundingClientRect().width > 0 && dlg.getBoundingClientRect().height > 0) return true;
+                const text = document.body.innerText || '';
+                return text.includes('Selected ') && (text.includes('Apply') || text.includes('Cancel'));
+            }""")
+            if not dialog_open:
+                break
+            print(f"{branch_code}: dialog still open; pressing Escape / clicking Apply...", flush=True)
+            try:
+                page.locator("button:has-text('Apply'), button:has-text('APPLY'), button:has-text('تطبيق')").first.click(timeout=1000, force=True)
+            except Exception:
+                try:
+                    page.keyboard.press("Escape")
+                except Exception:
+                    pass
+            page.wait_for_timeout(1000)
+
+        page.wait_for_timeout(2000)
 
         try:
             body_after = page.locator("body").inner_text(timeout=3000)
