@@ -340,27 +340,34 @@ def _dismiss_onboarding_if_present(page: Page) -> None:
     """Dismiss any Syrve update / onboarding popup (e.g. 'Menu updated', 'Next', 'Got it')."""
     try:
         page.evaluate("""() => {
-            // 1. Click Next/Got it/Close in a loop to cleanly step through any multi-step tour
+            // 1. Click Next/Got it/Close in a loop to step through any tour
             for (let i = 0; i < 6; i++) {
                 const btns = Array.from(document.querySelectorAll('button, .mat-button, [role="button"], a, span, div'));
                 const nextBtn = btns.find(b => {
                     const t = (b.innerText || '').trim().toLowerCase();
                     const r = b.getBoundingClientRect();
-                    return r.width > 0 && r.height > 0 && ['next', 'got it', 'dismiss', 'close', 'skip', 'done', 'finish', 'حسناً', 'التالي', 'إغلاق', 'تم'].some(k => t.startsWith(k));
+                    return r.width > 0 && r.height > 0 && (t === 'next' || t.startsWith('next') || t === 'got it' || t === 'dismiss' || t === 'close' || t === 'skip' || t === 'done' || t === 'finish' || t === 'حسناً' || t === 'التالي' || t === 'إغلاق' || t === 'تم');
                 });
                 if (nextBtn) {
                     nextBtn.click();
                 }
             }
-            // 2. Remove any remaining onboarding dialogs and backdrops completely from DOM
-            document.querySelectorAll('mat-dialog-container, .cdk-overlay-pane, [role="dialog"]').forEach(el => {
+            // 2. Remove any remaining onboarding dialogs from DOM completely
+            document.querySelectorAll('*').forEach(el => {
                 const text = (el.innerText || '');
-                if (text.includes('Menu updated') || text.includes('New section structure') || text.includes('Search is now easier') || text.includes('Search for a page')) {
-                    const pane = el.closest('.cdk-overlay-pane') || el;
-                    pane.remove();
+                if ((text.includes('Menu updated') || text.includes('New section structure') || text.includes('Search is now easier')) && el.tagName.toLowerCase() !== 'body' && el.tagName.toLowerCase() !== 'html') {
+                    let top = el;
+                    while (top && top.parentElement && top.parentElement !== document.body && !top.parentElement.classList?.contains('cdk-overlay-container')) {
+                        top = top.parentElement;
+                    }
+                    if (top && top !== document.body) {
+                        top.remove();
+                    } else {
+                        el.remove();
+                    }
                 }
             });
-            // Remove lingering backdrops if no real store dialog is open
+            // 3. Remove lingering backdrops if no store picker is active
             document.querySelectorAll('.cdk-overlay-backdrop').forEach(b => {
                 const hasStoreDialog = !!document.querySelector('.resto-store-picker-dialog, resto-store-picker-dialog, mat-dialog-container:has-text("Stores"), mat-dialog-container:has-text("Selected ")');
                 if (!hasStoreDialog) {
@@ -652,49 +659,50 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
 
         _debug_dump(page, f"branch_{branch_code}_after_checkbox")
 
+        _dismiss_onboarding_if_present(page)
+
         print(f"{branch_code}: closing/applying store selector...", flush=True)
-        closed = False
-        for locator in [
-            page.get_by_role("button", name=re.compile(r"^(apply|تطبيق)$", re.I)),
-            page.locator("button:has-text('Apply')"),
-            page.locator("button:has-text('APPLY')"),
-            page.locator("button:has-text('تطبيق')"),
-            page.get_by_text("Apply", exact=True),
-            page.get_by_text("APPLY", exact=True),
-            page.get_by_text("تطبيق", exact=True),
-            page.get_by_role("button", name=re.compile(r"^(close|إغلاق)$", re.I)),
-            page.get_by_text("CLOSE", exact=True),
-            page.get_by_text("Close", exact=True),
-            page.locator("button:has-text('CLOSE')"),
-            page.locator("button:has-text('Close')"),
-            page.locator("button:has-text('إغلاق')"),
-        ]:
-            try:
-                if locator.first.is_visible(timeout=1000):
-                    locator.first.click(timeout=3000, force=True)
-                    closed = True
-                    print(f"{branch_code}: closed/applied selector using locator", flush=True)
-                    break
-            except Exception:
-                continue
+        closed = page.evaluate("""() => {
+            const btns = Array.from(document.querySelectorAll('resto-store-picker-dialog button, [role="dialog"] button, mat-dialog-container button, .store-picker-dialog button, button'));
+            const apply = btns.find(b => {
+                const t = (b.innerText || '').trim().toLowerCase();
+                const r = b.getBoundingClientRect();
+                return (t === 'apply' || t === 'close' || t === 'تطبيق' || t === 'إغلاق') && r.width > 0 && r.height > 0 && !b.disabled;
+            });
+            if (apply) {
+                apply.click();
+                apply.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window}));
+                return true;
+            }
+            return false;
+        }""")
+        if closed:
+            print(f"{branch_code}: closed/applied selector via direct JS button click", flush=True)
 
         if not closed:
-            try:
-                clicked = page.evaluate("""() => {
-                    const btns = Array.from(document.querySelectorAll('button, [role="button"], span, div'));
-                    const apply = btns.find(b => {
-                        const t = (b.innerText || '').trim().toLowerCase();
-                        const r = b.getBoundingClientRect();
-                        return (t === 'apply' || t === 'close' || t === 'تطبيق' || t === 'إغلاق') && r.width > 0 && r.height > 0;
-                    });
-                    if (apply) { apply.click(); return true; }
-                    return false;
-                }""")
-                if clicked:
-                    closed = True
-                    print(f"{branch_code}: clicked close/apply via JS eval", flush=True)
-            except Exception:
-                pass
+            for locator in [
+                page.get_by_role("button", name=re.compile(r"^(apply|تطبيق)$", re.I)),
+                page.locator("button:has-text('Apply')"),
+                page.locator("button:has-text('APPLY')"),
+                page.locator("button:has-text('تطبيق')"),
+                page.get_by_text("Apply", exact=True),
+                page.get_by_text("APPLY", exact=True),
+                page.get_by_text("تطبيق", exact=True),
+                page.get_by_role("button", name=re.compile(r"^(close|إغلاق)$", re.I)),
+                page.get_by_text("CLOSE", exact=True),
+                page.get_by_text("Close", exact=True),
+                page.locator("button:has-text('CLOSE')"),
+                page.locator("button:has-text('Close')"),
+                page.locator("button:has-text('إغلاق')"),
+            ]:
+                try:
+                    if locator.first.is_visible(timeout=1000):
+                        locator.first.click(timeout=3000, force=True)
+                        closed = True
+                        print(f"{branch_code}: closed/applied selector using locator", flush=True)
+                        break
+                except Exception:
+                    continue
 
         page.wait_for_timeout(2000)
         # Ensure modal/dialog/drawer is closed
@@ -707,14 +715,19 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
             }""")
             if not dialog_open:
                 break
-            print(f"{branch_code}: dialog still open; pressing Escape / clicking Apply...", flush=True)
+            print(f"{branch_code}: dialog still open; clicking Apply via JS / pressing Escape...", flush=True)
+            page.evaluate("""() => {
+                const btns = Array.from(document.querySelectorAll('button'));
+                const apply = btns.find(b => {
+                    const t = (b.innerText || '').trim().toLowerCase();
+                    return (t === 'apply' || t === 'close' || t === 'تطبيق' || t === 'إغلاق') && !b.disabled;
+                });
+                if (apply) apply.click();
+            }""")
             try:
-                page.locator("button:has-text('Apply'), button:has-text('APPLY'), button:has-text('تطبيق')").first.click(timeout=1000, force=True)
+                page.keyboard.press("Escape")
             except Exception:
-                try:
-                    page.keyboard.press("Escape")
-                except Exception:
-                    pass
+                pass
             page.wait_for_timeout(1000)
 
         page.wait_for_timeout(2000)
