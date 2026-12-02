@@ -397,43 +397,24 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
     _dismiss_onboarding_if_present(page)
 
     def search_store(code: str) -> None:
+        _dismiss_onboarding_if_present(page)
         ok = page.evaluate(
             """(code) => {
-                const dialogContainers = Array.from(document.querySelectorAll(
-                    'mat-dialog-container, [role="dialog"], resto-store-picker-dialog, .store-picker-dialog, .cdk-overlay-pane, .mat-drawer.mat-drawer-opened, .mat-drawer'
+                const dlgs = Array.from(document.querySelectorAll(
+                    'mat-dialog-container, resto-store-picker-dialog, [role="dialog"], .store-picker-dialog, .cdk-overlay-pane, .mat-drawer.mat-drawer-opened, .mat-drawer'
                 )).filter(c => {
-                    const r = c.getBoundingClientRect();
-                    const s = window.getComputedStyle(c);
                     const text = (c.innerText || '');
-                    const isStoreModal = text.includes('Selected ') || text.includes('Stores') || text.includes('Store') || text.includes('Apply') || text.includes('WH005') || text.includes('B01');
-                    return isStoreModal && r.width > 50 && r.height > 50 && s.display !== 'none' && s.visibility !== 'hidden';
+                    return (text.includes('Selected ') || text.includes('Stores') || text.includes('Store') || text.includes('Apply') || text.includes('WH005') || text.includes('B01'));
                 });
+                const dlg = dlgs[0];
+                if (!dlg) return {ok: false, reason: 'store_dialog_not_found'};
 
-                let input = null;
-                for (const dlg of dialogContainers) {
-                    const inputs = Array.from(dlg.querySelectorAll('input')).filter(i => {
-                        const r = i.getBoundingClientRect();
-                        const s = window.getComputedStyle(i);
-                        return r.width > 20 && r.height > 10 && s.visibility !== 'hidden' && s.display !== 'none' && !i.disabled && !i.readOnly;
-                    });
-                    if (inputs.length > 0) {
-                        input = inputs[0];
-                        break;
-                    }
-                }
-
-                if (!input) {
-                    const allInputs = Array.from(document.querySelectorAll('input')).filter(i => {
-                        const r = i.getBoundingClientRect();
-                        const s = window.getComputedStyle(i);
-                        const attr = (i.placeholder + ' ' + (i.getAttribute('aria-label') || '') + ' ' + i.className + ' ' + i.id).toLowerCase();
-                        if (attr.includes('global') || attr.includes('quick-search') || i.closest('.search-container') || i.closest('.global-search')) return false;
-                        return r.width > 20 && r.height > 10 && s.visibility !== 'hidden' && s.display !== 'none' && !i.disabled && !i.readOnly;
-                    });
-                    input = allInputs[0];
-                }
-
-                if (!input) return {ok: false, count: 0, visible: 0};
+                const inputs = Array.from(dlg.querySelectorAll('input')).filter(i => {
+                    const r = i.getBoundingClientRect();
+                    return r.width > 20 && r.height > 10 && !i.disabled && !i.readOnly;
+                });
+                if (inputs.length === 0) return {ok: false, reason: 'store_input_not_found'};
+                const input = inputs[0];
 
                 input.focus();
                 const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
@@ -463,7 +444,7 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
         print(f"{branch_code}: search {code} result: {ok}", flush=True)
         if not ok or not ok.get("ok"):
             raise RuntimeError(f"Could not search store {code}. Result={ok}")
-        page.wait_for_timeout(900)
+        page.wait_for_timeout(700)
 
     def set_checkbox(code: str, desired: bool) -> dict:
         """Set checkbox for a store row using direct DOM click."""
@@ -473,29 +454,43 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
                 const c = String(code).toUpperCase().trim();
                 const dlgs = Array.from(document.querySelectorAll('mat-dialog-container, resto-store-picker-dialog, [role="dialog"], .store-picker-dialog, .mat-drawer.mat-drawer-opened, .mat-drawer'));
                 const dlg = dlgs.find(d => (d.innerText || '').includes('Stores') || (d.innerText || '').includes('Selected '));
-                const root = dlg || document;
+                if (!dlg) return {found: false, reason: 'dialog_not_found'};
 
-                const all = Array.from(root.querySelectorAll('resto-store-list-item, .store-list-item, mat-list-item, tr, [role="row"], li, div'));
-                const match = all.find(r => {
-                    const t = (r.innerText || '').toUpperCase();
-                    const rect = r.getBoundingClientRect();
-                    return t.includes(c) && rect.width > 50 && rect.height > 10 && rect.height < 90;
+                const items = Array.from(dlg.querySelectorAll('resto-store-list-item, .store-list-item, mat-list-item, tr, [role="row"], li, div')).filter(el => {
+                    const t = (el.innerText || '').toUpperCase();
+                    const r = el.getBoundingClientRect();
+                    return t.includes(c) && r.width > 50 && r.height > 10 && r.height < 90;
                 });
-                if (!match) return {found: false, reason: 'row_not_found'};
 
-                const cb = match.querySelector('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], [role="checkbox"], .mdc-checkbox, mat-pseudo-checkbox') || match;
+                const checkboxes = Array.from(dlg.querySelectorAll('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], [role="checkbox"], .mdc-checkbox, mat-pseudo-checkbox')).filter(cb => {
+                    const r = cb.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                });
 
-                let checked = false;
-                const input = match.querySelector('input[type="checkbox"]');
-                if (input) checked = !!input.checked;
-                else if (cb.getAttribute('aria-checked') != null) checked = cb.getAttribute('aria-checked') === 'true';
-                else checked = /checked|selected|mat-mdc-checkbox-checked/.test(cb.className || '') || /checked|selected/.test(match.className || '');
-
-                if (checked !== desired) {
-                    cb.click();
-                    return {found: true, desired, wasChecked: checked, clicked: true, text: (match.innerText || '').slice(0, 80)};
+                let targetCheckbox = null;
+                if (items.length > 0) {
+                    targetCheckbox = items[0].querySelector('mat-checkbox, .mat-mdc-checkbox, input[type="checkbox"], [role="checkbox"], .mdc-checkbox, mat-pseudo-checkbox') || items[0];
+                } else if (checkboxes.length > 0) {
+                    targetCheckbox = checkboxes[checkboxes.length - 1];
                 }
-                return {found: true, desired, wasChecked: checked, clicked: false, text: (match.innerText || '').slice(0, 80)};
+
+                if (!targetCheckbox) return {found: false, reason: 'checkbox_not_found'};
+
+                const headerText = dlg.innerText || '';
+                const isZeroSelected = headerText.includes('Selected 0 of') || headerText.includes('Select at least one store');
+                const isOneSelected = headerText.includes('Selected 1 of');
+
+                let currentlyChecked = false;
+                if (isZeroSelected) currentlyChecked = false;
+                else if (targetCheckbox.getAttribute('aria-checked') != null) currentlyChecked = targetCheckbox.getAttribute('aria-checked') === 'true';
+                else if ('checked' in targetCheckbox) currentlyChecked = !!targetCheckbox.checked;
+                else currentlyChecked = /checked|selected/.test(targetCheckbox.className || '');
+
+                if (currentlyChecked !== desired) {
+                    targetCheckbox.click();
+                    return {found: true, desired, wasChecked: currentlyChecked, clicked: true};
+                }
+                return {found: true, desired, wasChecked: currentlyChecked, clicked: false};
             }""",
             {"code": code, "desired": desired},
         )
