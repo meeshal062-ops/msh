@@ -283,58 +283,75 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
             const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
             if (dayBtn) dayBtn.click();
         }""")
-        page.wait_for_timeout(1500)
+        page.wait_for_timeout(1000)
     except Exception:
         pass
 
     # 2. Adjust date forward or backward if arrows exist in header
     try:
         target_year = target_dt.year
-        for _ in range(8):
+        for attempt in range(12):
             current_date_text = page.evaluate("""() => {
                 const els = Array.from(document.querySelectorAll('header button, header div, header span, .top-bar div, .top-bar span, .header div, .header span, button, span, div'));
                 const dateEl = els.find(e => {
                     const t = (e.innerText || '').trim();
                     const r = e.getBoundingClientRect();
-                    return r.top < 100 && r.left >= 120 && r.left <= 750 && r.width >= 35 && /\\d{1,2}\\s+[A-Za-z]{3}/.test(t);
+                    return r.top < 100 && r.left >= 70 && r.left <= 850 && r.width >= 30 && (/\\d{1,2}\\s+[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}/.test(t));
                 });
                 return dateEl ? (dateEl.innerText || '').trim() : '';
             }""")
-            print(f"Current visible dashboard date: '{current_date_text}'", flush=True)
+            print(f"Date check attempt {attempt + 1}: visible date = '{current_date_text}'", flush=True)
             if not current_date_text:
                 break
 
-            match = re.search(r"(\d{1,2})\s+([A-Za-z]{3})", current_date_text)
-            if not match:
-                break
+            dt_vis = None
+            m_alpha = re.search(r"(\d{1,2})\s+([A-Za-z]{3})(?:\s*'?(\d{2,4}))?", current_date_text)
+            if m_alpha:
+                day = int(m_alpha.group(1))
+                month_str = m_alpha.group(2)
+                yr = target_year
+                if m_alpha.group(3):
+                    raw_yr = m_alpha.group(3)
+                    yr = int("20" + raw_yr) if len(raw_yr) == 2 else int(raw_yr)
+                try:
+                    dt_vis = datetime.strptime(f"{day} {month_str} {yr}", "%d %b %Y")
+                except Exception:
+                    pass
+            else:
+                m_num = re.search(r"(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})", current_date_text)
+                if m_num:
+                    day = int(m_num.group(1))
+                    month = int(m_num.group(2))
+                    raw_yr = m_num.group(3)
+                    yr = int("20" + raw_yr) if len(raw_yr) == 2 else int(raw_yr)
+                    try:
+                        dt_vis = datetime(yr, month, day)
+                    except Exception:
+                        pass
 
-            day = int(match.group(1))
-            month_str = match.group(2)
-            try:
-                dt_vis = datetime.strptime(f"{day} {month_str} {target_year}", "%d %b %Y")
-            except Exception:
+            if not dt_vis:
                 break
 
             diff_days = (target_dt.date() - dt_vis.date()).days
             if diff_days == 0:
-                print(f"Target date reached: {current_date_text}", flush=True)
+                print(f"Target date verified and matched: {current_date_text} ({target_date_str})", flush=True)
                 break
             elif diff_days > 0:
-                print(f"Stepping date forward ({diff_days} days)...", flush=True)
+                print(f"Stepping date forward ({diff_days} days to target)...", flush=True)
                 page.evaluate("""() => {
                     const icons = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
                     const next = icons.find(i => ((i.innerText || '').trim() === 'chevron_right' || (i.innerText || '').trim() === 'arrow_forward') && i.getBoundingClientRect().top < 100);
                     if (next) (next.closest('button') || next).click();
                 }""")
-                page.wait_for_timeout(1000)
+                page.wait_for_timeout(1500)
             else:
-                print(f"Stepping date backward ({abs(diff_days)} days)...", flush=True)
+                print(f"Stepping date backward ({abs(diff_days)} days to target)...", flush=True)
                 page.evaluate("""() => {
                     const icons = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
                     const prev = icons.find(i => ((i.innerText || '').trim() === 'chevron_left' || (i.innerText || '').trim() === 'arrow_back') && i.getBoundingClientRect().top < 100);
                     if (prev) (prev.closest('button') || prev).click();
                 }""")
-                page.wait_for_timeout(1000)
+                page.wait_for_timeout(1500)
     except Exception as exc:
         print(f"Date adjustment warning: {exc}", flush=True)
 
@@ -806,6 +823,19 @@ def _extract_top_items_by_qty_from_svg(page: Page, branch_code: str) -> list[Ite
     return items
 
 
+BRANCH_DISPLAY_NAMES = {
+    "B26": "B26 - Buraydah Rehab",
+    "B45": "B45 - Unaizah",
+    "B60": "B60 - Hail",
+    "B105": "B105 - Buraydah Farm",
+    "B63": "B63 - Break station",
+}
+
+
+def _branch_display_name(branch_code: str, fallback: str = "") -> str:
+    return BRANCH_DISPLAY_NAMES.get(branch_code.upper().strip(), fallback or branch_code)
+
+
 def _money_to_float(value: str) -> float:
     if not value:
         return 0.0
@@ -817,6 +847,13 @@ def _money_to_float(value: str) -> float:
 
 
 def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: list[ItemMetric], sales_target: float = 67059) -> str:
+    """Format WhatsApp report in clean English."""
+    lines = [
+        "Sales Dashboard Report - Previous Business Day",
+        f"Business date: {report_date}",
+        "",
+    ]
+
     total_sales = sum(_money_to_float(m.sales) for m in metrics)
     total_net = sum(_money_to_float(m.net_revenue) for m in metrics)
     total_bills = sum(int(re.sub(r"\D", "", m.bills) or 0) for m in metrics)
@@ -824,37 +861,37 @@ def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: li
     target_achievement = (total_net / sales_target * 100) if sales_target else 0
     target_gap = total_net - sales_target
 
-    lines = [
-        f"📊 *تقرير Key Metrics - اليوم السابق*",
-        f"📅 *التاريخ:* {report_date}",
-        "",
-        f"💰 *إجمالي صافي المبيعات:* {total_net:,.2f} SAR",
-        f"🎯 *الهدف المستهدف:* {sales_target:,.2f} SAR",
-        f"📈 *نسبة تحقيق الهدف:* {target_achievement:.2f}%",
-        f"⚖️ *الفارق عن الهدف:* {target_gap:+,.2f} SAR",
-        f"🧾 *إجمالي عدد الفواتير:* {total_bills:,}",
-        f"🏷️ *إجمالي الخصومات:* {total_discount:,.2f} SAR",
-        "=" * 32,
-        "",
-    ]
+    if total_sales or total_net:
+        lines.extend([
+            "Overall Summary",
+            f"Total Net Sales: {total_net:,.2f} SAR",
+            f"Sales Target: {sales_target:,.2f} SAR",
+            f"Target Achievement: {target_achievement:.2f}%",
+            f"Target Gap: {target_gap:+,.2f} SAR",
+            f"Total Orders (Bills): {total_bills:,}",
+            f"Total Discount: {total_discount:,.2f} SAR",
+            "",
+            "=" * 34,
+        ])
 
     by_branch_items: dict[str, list[ItemMetric]] = {}
     for item in items:
         by_branch_items.setdefault(item.branch_code, []).append(item)
 
     for m in metrics:
+        branch_title = _branch_display_name(m.branch_code)
         lines.extend([
-            f"📍 *الفرع: {m.branch_code}*",
-            f"• إجمالي المبيعات: {m.sales or '-'}",
-            f"• صافي الإيرادات: {m.net_revenue or '-'}",
-            f"• عدد الفواتير: {m.bills or '-'}",
-            f"• متوسط الإنفاق: {m.average_spend or '-'}",
-            f"• الخصم: {m.discount or '-'}",
-            f"• الضريبة (VAT): {m.vat or '-'}",
+            f"Branch: {branch_title}",
+            f"Net Sales: {m.net_revenue or '-'} SAR",
+            f"Gross Sales: {m.sales or '-'} SAR",
+            f"Orders (Bills): {m.bills or '-'}",
+            f"Average Order Amount: {m.average_spend or '-'} SAR",
+            f"Discount Amount: {m.discount or '-'} SAR",
+            f"VAT: {m.vat or '-'} SAR",
         ])
         branch_items = by_branch_items.get(m.branch_code, [])
         if branch_items:
-            lines.append("أكثر الأصناف مبيعًا:")
+            lines.append("Top Products by Quantity:")
             for item in branch_items[:5]:
                 lines.append(f"  {item.rank}. {item.item_name} ({item.qty})")
         lines.append("-" * 30)
@@ -876,7 +913,6 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
         page.set_default_timeout(12000)
 
         _login_if_needed(page, settings)
-        report_date = _apply_report_date(page, settings)
 
         # 1. Open Key Metrics report first
         _open_key_metrics(page, settings)
@@ -884,7 +920,13 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
         for branch_code in branch_codes:
             # 2. Select the branch in the store selector
             _select_branch(page, branch_code, branch_codes)
+
+            # 3. Ensure the date for this branch is the exact target date (yesterday)
+            report_date = _apply_report_date(page, settings)
+
+            # 4. Refresh widgets and wait for data
             _refresh_and_wait_for_dashboard(page, branch_code)
+
             print(f"{branch_code}: scraping visible dashboard text...", flush=True)
             text = _get_page_text_after_scroll(page)
             raw_text_path = output_dir / f"raw_text_{branch_code}.txt"
@@ -920,48 +962,91 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
     target_achievement = (total_net / target * 100) if target else 0
     target_gap = total_net - target
     target_color = "#047857" if target_achievement >= 100 else "#b45309"
+    target_bg = "#ecfdf5" if target_achievement >= 100 else "#fffbeb"
+    target_border = "#a7f3d0" if target_achievement >= 100 else "#fde68a"
+
+    sorted_by_net = sorted(results, key=lambda x: _money_to_float(x.net_revenue), reverse=True)
+    best_branch = sorted_by_net[0] if sorted_by_net else None
+    lowest_branch = sorted_by_net[-1] if sorted_by_net else None
+    max_net = _money_to_float(best_branch.net_revenue) if best_branch else 0.0
+    target_progress = min(max(target_achievement, 0), 130)
+    progress_width = min(target_progress, 100)
 
     plain_text = _format_plain_text(report_date, results, all_items, target)
-    rows = "".join(
-        f"<tr><td><b>{r.branch_code}</b></td><td>{r.sales}</td><td><b>{r.net_revenue}</b></td><td>{r.bills}</td><td>{r.average_spend}</td><td>{r.vat}</td><td>{r.discount}</td></tr>"
-        for r in results
-    )
-    items_html = "".join(
-        f"<tr><td>{i.branch_code}</td><td>{i.rank}</td><td>{i.item_name}</td><td>{i.qty}</td></tr>"
-        for i in all_items
-    )
-    html = f"""
-    <div dir="rtl" style="font-family: Arial, sans-serif; line-height: 1.7">
-      <h2>تقرير Key Metrics - اليوم السابق</h2>
-      <p><b>التاريخ:</b> {report_date}</p>
 
-      <div style="display:flex; gap:16px; margin:16px 0;">
-        <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:14px; flex:1;">
-          <div style="font-size:12px; color:#047857; font-weight:bold;">إجمالي صافي المبيعات</div>
-          <div style="font-size:24px; font-weight:bold; color:#064e3b; margin-top:4px;">{total_net:,.2f} SAR</div>
+    branch_cards = "".join(
+        f"""
+        <div style="border:1px solid #e5e7eb; border-radius:14px; padding:12px; background:#ffffff;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="font-weight:bold; color:#111827;">{_branch_display_name(m.branch_code)}</div>
+          </div>
+          <div style="font-size:18px; font-weight:bold; margin-top:6px; color:#111827;">{m.net_revenue or '-'} SAR</div>
+          <div style="height:7px; background:#f3f4f6; border-radius:999px; overflow:hidden; margin-top:8px;">
+            <div style="width:{((_money_to_float(m.net_revenue) / max_net) * 100) if max_net else 0:.1f}%; height:7px; background:#2563eb;"></div>
+          </div>
+          <div style="font-size:10px; color:#6b7280; margin-top:5px;">Share vs highest branch</div>
         </div>
-        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:14px; flex:1;">
-          <div style="font-size:12px; color:#475569; font-weight:bold;">نسبة تحقيق الهدف ({target:,.2f} SAR)</div>
-          <div style="font-size:24px; font-weight:bold; color:{target_color}; margin-top:4px;">{target_achievement:.2f}%</div>
-          <div style="font-size:11px; color:#6b7280; margin-top:2px;">الفارق: {target_gap:+,.2f} SAR</div>
+        """
+        for m in sorted_by_net
+    )
+
+    rows = "".join(
+        f"<tr><td><b>{_branch_display_name(m.branch_code)}</b></td><td><b>{m.net_revenue}</b></td><td>{m.sales}</td><td>{m.bills}</td><td>{m.average_spend}</td><td>{m.discount}</td><td>{m.vat}</td></tr>"
+        for m in results
+    )
+    total_row = f"""
+        <tr style="font-weight: bold; background: #ecfdf5;">
+          <td>Total</td>
+          <td>{total_net:,.2f}</td>
+          <td>{total_sales:,.2f}</td>
+          <td>{total_bills:,}</td>
+          <td>-</td>
+          <td>{total_discount:,.2f}</td>
+          <td>-</td>
+        </tr>
+    """
+    html = f"""
+    <div style="font-family: Arial, sans-serif; line-height: 1.7">
+      <h2 style="margin-bottom:4px;">Sales Dashboard</h2>
+      <p style="margin-top:0; color:#6b7280;"><b>Business date:</b> {report_date}</p>
+
+      <div style="display:grid; grid-template-columns: 1.1fr 1.2fr; gap:12px; margin:18px 0;">
+        <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:16px; padding:15px;">
+          <div style="font-size:12px; color:#047857; font-weight:bold; text-transform:uppercase;">Total Net Sales</div>
+          <div style="font-size:28px; font-weight:bold; color:#064e3b; margin-top:4px;">{total_net:,.2f} SAR</div>
+        </div>
+        <div style="background:{target_bg}; border:1px solid {target_border}; border-radius:16px; padding:15px;">
+          <div style="font-size:12px; color:{target_color}; font-weight:bold; text-transform:uppercase;">Target Achievement</div>
+          <div style="display:flex; align-items:flex-end; gap:8px;"><div style="font-size:28px; font-weight:bold; color:{target_color};">{target_achievement:.2f}%</div><div style="font-size:11px; color:#6b7280; padding-bottom:5px;">of {target:,.2f} SAR</div></div>
+          <div style="height:9px; background:#f3f4f6; border-radius:999px; overflow:hidden; margin-top:8px;"><div style="height:9px; width:{progress_width:.1f}%; background:{target_color};"></div></div>
+          <div style="font-size:11px; color:#6b7280; margin-top:4px;">Gap: {target_gap:+,.2f} SAR</div>
         </div>
       </div>
 
-      <h3>ملخص الفروع</h3>
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin: 10px 0 18px;">
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px;"><div style="font-size:11px; color:#64748b; font-weight:bold; text-transform:uppercase;">Best Branch</div><div style="font-size:18px; font-weight:bold; color:#0f172a;">{_branch_display_name(best_branch.branch_code) if best_branch else '-'}</div><div style="font-size:12px; color:#475569;">{best_branch.net_revenue if best_branch else '-'} SAR</div></div>
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px;"><div style="font-size:11px; color:#64748b; font-weight:bold; text-transform:uppercase;">Lowest Branch</div><div style="font-size:18px; font-weight:bold; color:#0f172a;">{_branch_display_name(lowest_branch.branch_code) if lowest_branch else '-'}</div><div style="font-size:12px; color:#475569;">{lowest_branch.net_revenue if lowest_branch else '-'} SAR</div></div>
+      </div>
+
+      <h3 style="margin-bottom:8px;">Branch Performance Snapshot</h3>
+      <div style="display:grid; grid-template-columns: repeat(5, 1fr); gap:10px; margin-bottom:18px;">
+        {branch_cards}
+      </div>
+
+      <h3 style="margin-bottom:8px;">Detailed Branch Table</h3>
       <table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width:100%;">
-        <tr style="background:#f3f4f6;"><th>الفرع</th><th>إجمالي المبيعات</th><th>صافي الإيرادات</th><th>عدد الفواتير</th><th>متوسط الإنفاق</th><th>VAT</th><th>الخصم</th></tr>
-        {rows}
-        <tr style="font-weight:bold; background:#ecfdf5;">
-          <td>الإجمالي</td>
-          <td>{total_sales:,.2f}</td>
-          <td>{total_net:,.2f}</td>
-          <td>{total_bills:,}</td>
-          <td>-</td>
-          <td>-</td>
-          <td>{total_discount:,.2f}</td>
+        <tr style="background:#f3f4f6;">
+          <th>Branch</th>
+          <th>Net Sales</th>
+          <th>Gross Sales</th>
+          <th>Orders (Bills)</th>
+          <th>Avg. Order</th>
+          <th>Discount</th>
+          <th>VAT</th>
         </tr>
+        {rows}
+        {total_row}
       </table>
-      {"<h3>أكثر 10 أصناف مبيعًا حسب الكمية</h3><table border='1' cellpadding='8' cellspacing='0' style='border-collapse: collapse; width:100%;'><tr style='background:#f3f4f6;'><th>الفرع</th><th>الترتيب</th><th>الصنف</th><th>الكمية</th></tr>" + items_html + "</table>" if all_items else ""}
     </div>
     """
     return report_path, html, plain_text
