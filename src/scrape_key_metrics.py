@@ -315,15 +315,22 @@ def _open_key_metrics(page: Page, settings: Settings) -> None:
 
 
 def _apply_report_date(page: Page, settings: Settings) -> str:
-    """Return target report date.
-
-    The Syrve dashboard opened by the supplied URL already shows the previous business date in
-    GitHub Actions. To avoid accidentally moving two days back, we do not click date arrows here.
-    If a fixed date picker is needed later, we can add it after seeing the date picker HTML.
-    """
+    """Ensure Day (D) view is active and return target report date."""
     target_date = datetime.now()
     if settings.report_date_mode.lower().strip() == "yesterday":
         target_date = target_date - timedelta(days=1)
+
+    # Switch to Day view 'D' if available in period switcher
+    try:
+        page.evaluate("""() => {
+            const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button'));
+            const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 120);
+            if (dayBtn) dayBtn.click();
+        }""")
+        page.wait_for_timeout(1000)
+    except Exception:
+        pass
+
     return target_date.strftime("%Y-%m-%d")
 
 def _dismiss_onboarding_if_present(page: Page) -> None:
@@ -496,43 +503,73 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
         _dismiss_onboarding_if_present(page)
 
         opened = False
-        for selector in [
-            "resto-store-selector .store-picker",
-            "resto-store-selector",
-            ".store-picker",
-            "button:has(mat-icon:has-text('storefront'))",
-            "mat-icon:has-text('storefront')",
-            ".storefront",
-            ".store-name",
-            "[data-cy='store-picker']",
-            "[data-qa='store-selector']",
-        ]:
-            try:
-                page.locator(selector).first.click(timeout=3000, force=True)
-                page.wait_for_timeout(2000)
-                body_text = page.locator("body").inner_text(timeout=3000)
-                if any(k in body_text for k in ["Store", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
-                    opened = True
-                    print(f"{branch_code}: opened selector using {selector}", flush=True)
-                    break
-            except Exception as exc:
-                print(f"{branch_code}: selector {selector} did not open location page: {exc}", flush=True)
 
-        if not opened:
-            # Fallback: click storefront element via JS
+        # 1. Try clicking current store name in header (e.g. Al Khobar WH, WH005, or any branch)
+        for name_candidate in ["Al Khobar WH", "Al Khobar", "WH005", "Store Ops", *all_branch_codes]:
             try:
-                clicked_js = page.evaluate("""() => {
-                    const all = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
-                    const storeIcon = all.find(e => (e.innerText || '').trim() === 'storefront' && e.getBoundingClientRect().width > 0);
-                    if (storeIcon) {
-                        (storeIcon.closest('button') || storeIcon.closest('.store-picker') || storeIcon.parentElement || storeIcon).click();
+                loc = page.locator(f"text={name_candidate}").first
+                if loc.is_visible(timeout=1000):
+                    loc.click(timeout=2000, force=True)
+                    page.wait_for_timeout(1500)
+                    body_text = page.locator("body").inner_text(timeout=2000)
+                    if any(k in body_text for k in ["Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "Selected ", "WH005"]):
+                        opened = True
+                        print(f"{branch_code}: opened selector by clicking store text '{name_candidate}'", flush=True)
+                        break
+            except Exception:
+                continue
+
+        # 2. Try standard store selectors
+        if not opened:
+            for selector in [
+                "resto-store-selector .store-picker",
+                "resto-store-selector",
+                ".store-picker",
+                "button:has(mat-icon:has-text('storefront'))",
+                "mat-icon:has-text('storefront')",
+                ".storefront",
+                ".store-name",
+                ".store-select",
+                "[data-cy='store-picker']",
+                "[data-qa='store-selector']",
+                "header button",
+                "mat-toolbar button",
+            ]:
+                try:
+                    loc = page.locator(selector).first
+                    if loc.is_visible(timeout=1000):
+                        loc.click(timeout=3000, force=True)
+                        page.wait_for_timeout(1500)
+                        body_text = page.locator("body").inner_text(timeout=2000)
+                        if any(k in body_text for k in ["Store", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
+                            opened = True
+                            print(f"{branch_code}: opened selector using {selector}", flush=True)
+                            break
+                except Exception as exc:
+                    pass
+
+        # 3. JS evaluate fallback searching top bar for store button/dropdown
+        if not opened:
+            try:
+                opened_js = page.evaluate("""() => {
+                    const els = Array.from(document.querySelectorAll('button, div, span, a, mat-icon'));
+                    const storeEl = els.find(e => {
+                        const t = (e.innerText || '').trim();
+                        const r = e.getBoundingClientRect();
+                        return r.top < 120 && r.width > 20 && r.height > 10 && (t.includes('Al Khobar') || t.includes('WH005') || t.includes('Store') || t === 'storefront' || t.includes('B01'));
+                    });
+                    if (storeEl) {
+                        (storeEl.closest('button') || storeEl.closest('[role="button"]') || storeEl).click();
                         return true;
                     }
                     return false;
                 }""")
-                if clicked_js:
+                if opened_js:
                     page.wait_for_timeout(2000)
-                    opened = True
+                    body_text = page.locator("body").inner_text(timeout=2000)
+                    if any(k in body_text for k in ["Store", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
+                        opened = True
+                        print(f"{branch_code}: opened selector via topbar JS search", flush=True)
             except Exception:
                 pass
 
@@ -665,12 +702,12 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
 def _extract_metrics(text: str, branch_code: str, raw_text_path: Path) -> BranchMetrics:
     return BranchMetrics(
         branch_code=branch_code,
-        sales=_value_after_label(text, ["المبيعات", "Sales"]),
-        net_revenue=_value_after_label(text, ["صافي الإيرادات", "Net Revenue", "Net sales"]),
-        bills=_value_after_label(text, ["BILLS", "Bills", "الفواتير"]),
-        average_spend=_value_after_label(text, ["متوسط الإنفاق", "Average spend", "Avg spend"]),
-        vat=_value_after_label(text, ["ضريبة القيمة المضافة", "VAT", "Tax"]),
-        discount=_value_after_label(text, ["خصم", "Discount"]),
+        sales=_value_after_label(text, ["SALES", "Sales", "المبيعات", "إجمالي المبيعات"]),
+        net_revenue=_value_after_label(text, ["NET REVENUE", "Net Revenue", "Net sales", "Net Sales", "صافي الإيرادات"]),
+        bills=_value_after_label(text, ["BILLS", "Bills", "Orders", "الفواتير", "عدد الفواتير"]),
+        average_spend=_value_after_label(text, ["AVERAGE SPEND", "Average spend", "Avg spend", "Avg. spend", "متوسط الإنفاق"]),
+        vat=_value_after_label(text, ["VAT", "Tax", "ضريبة القيمة المضافة", "الضريبة"]),
+        discount=_value_after_label(text, ["DISCOUNTS", "Discounts", "Discount", "الخصم", "خصم", "خصومات"]),
         raw_text_file=str(raw_text_path),
     )
 
