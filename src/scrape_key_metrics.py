@@ -215,13 +215,22 @@ def _login_if_needed(page: Page, settings: Settings) -> None:
         page.get_by_label("Password").fill(settings.syrve_password)
         page.get_by_role("button", name="Sign in").click()
         page.wait_for_load_state("domcontentloaded", timeout=15000)
+        page.wait_for_timeout(3000)
     except Exception:
         print("Login form was not visible; continuing.")
+
+    # After login, ensure we navigate directly to the target Key Metrics dashboard URL
+    if "rgm/dashboard" not in page.url and "storeops" not in page.url:
+        print(f"Navigating to exact dashboard URL after login: {settings.syrve_url}", flush=True)
+        try:
+            page.goto(settings.syrve_url, wait_until="domcontentloaded", timeout=20000)
+            page.wait_for_timeout(3000)
+        except Exception as exc:
+            print(f"Goto {settings.syrve_url} warning: {exc}", flush=True)
 
 
 def _open_key_metrics(page: Page, settings: Settings) -> None:
     print("Checking Key Metrics page...", flush=True)
-    """Open Business -> Reports -> Key Metrics if not already open."""
     try:
         page.wait_for_load_state("domcontentloaded", timeout=15000)
     except Exception:
@@ -235,86 +244,12 @@ def _open_key_metrics(page: Page, settings: Settings) -> None:
         return
 
     try:
-        is_active = page.evaluate("""() => {
-            const h = Array.from(document.querySelectorAll('h1, h2, h3, .page-title, .report-title, [data-qa="report-name"], mat-card-title, .header-title'));
-            if (h.some(el => (el.innerText || '').includes('Key Metrics') || (el.innerText || '').includes('المؤشرات الرئيسية') || (el.innerText || '').includes('Store Ops'))) return true;
-            const body = document.body.innerText || '';
-            if ((body.includes('SALES') || body.includes('المبيعات')) && (body.includes('NET REVENUE') || body.includes('صافي الإيرادات'))) return true;
-            if (body.includes('Top 10 items') && (body.includes('By Number Sold') || body.includes('By Revenue'))) return true;
-            return false;
-        }""")
-        if is_active:
-            print("Key Metrics report is already open and active on screen.", flush=True)
-            return
-    except Exception:
-        pass
-
-    opened = False
-    # Click Key Metrics in sidebar menu (under Profit & Loss Report)
-    for selector in [
-        "mat-list-item:has-text('Key Metrics')",
-        ".menu-item:has-text('Key Metrics')",
-        "a:has-text('Key Metrics')",
-        "button:has-text('Key Metrics')",
-        "[role='menuitem']:has-text('Key Metrics')",
-        ".sidebar-item:has-text('Key Metrics')",
-    ]:
-        try:
-            loc = page.locator(selector).first
-            if loc.is_visible(timeout=1000):
-                loc.click(timeout=3000, force=True)
-                page.wait_for_timeout(2500)
-                opened = True
-                print(f"Clicked Key Metrics using selector {selector}", flush=True)
-                break
-        except Exception:
-            continue
-
-    if not opened:
-        try:
-            clicked_js = page.evaluate("""() => {
-                const els = Array.from(document.querySelectorAll('mat-list-item, a, button, .menu-item, [role="menuitem"], div, span'));
-                const km = els.find(e => {
-                    const t = (e.innerText || '').trim();
-                    return (t === 'Key Metrics' || t === 'المؤشرات الرئيسية') && e.getBoundingClientRect().width > 0;
-                });
-                if (km) {
-                    km.click();
-                    return true;
-                }
-                return false;
-            }""")
-            if clicked_js:
-                opened = True
-                print("Clicked Key Metrics via JS match.", flush=True)
-                page.wait_for_timeout(2500)
-        except Exception:
-            pass
-
-    if not opened:
-        try:
-            _click_text_robust(page, [settings.syrve_report_name, "Key Metrics", "المؤشرات الرئيسية"], timeout=5000)
-            opened = True
-        except Exception:
-            pass
-
-    if not opened:
-        for menu in ["Business", settings.syrve_main_menu_text, "Routine Restaurant Ope"]:
-            try:
-                _click_text_robust(page, [menu], timeout=2000)
-                page.wait_for_timeout(500)
-                break
-            except Exception:
-                pass
-        for section in ["Reports", "التقارير"]:
-            try:
-                _click_text_robust(page, [section], timeout=2000)
-                page.wait_for_timeout(500)
-                break
-            except Exception:
-                pass
-        _click_text_robust(page, [settings.syrve_report_name, "Key Metrics", "المؤشرات الرئيسية"], timeout=5000)
-        page.wait_for_timeout(2500)
+        print(f"Navigating to {settings.syrve_url}...", flush=True)
+        page.goto(settings.syrve_url, wait_until="domcontentloaded", timeout=20000)
+        page.wait_for_timeout(3000)
+        return
+    except Exception as exc:
+        print(f"Goto error: {exc}", flush=True)
 
     _debug_dump(page, "04_after_open_key_metrics")
 
