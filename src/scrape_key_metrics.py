@@ -255,23 +255,89 @@ def _open_key_metrics(page: Page, settings: Settings) -> None:
 
 
 def _apply_report_date(page: Page, settings: Settings) -> str:
-    """Ensure Day (D) view is active and return target report date."""
-    target_date = datetime.now()
-    if settings.report_date_mode.lower().strip() == "yesterday":
-        target_date = target_date - timedelta(days=1)
+    """Ensure Day (D) view is active, adjust date to target date, and return target report date."""
+    now = datetime.now()
+    target_dt = now - timedelta(days=1)
+    if settings.report_date_mode:
+        mode = settings.report_date_mode.strip()
+        if mode.lower() == "today":
+            target_dt = now
+        elif mode.lower() == "yesterday":
+            target_dt = now - timedelta(days=1)
+        else:
+            for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%Y/%m/%d"):
+                try:
+                    target_dt = datetime.strptime(mode, fmt)
+                    break
+                except ValueError:
+                    pass
 
-    # Switch to Day view 'D' if available in period switcher
+    target_date_str = target_dt.strftime("%Y-%m-%d")
+    print(f"Setting report date to target: {target_date_str}...", flush=True)
+
+    # 1. Switch to Day view 'D' if available in period switcher
     try:
         page.evaluate("""() => {
             const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button'));
-            const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 120);
+            const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
             if (dayBtn) dayBtn.click();
         }""")
-        page.wait_for_timeout(1000)
+        page.wait_for_timeout(1500)
     except Exception:
         pass
 
-    return target_date.strftime("%Y-%m-%d")
+    # 2. Adjust date forward or backward if arrows exist in header
+    try:
+        target_year = target_dt.year
+        for _ in range(8):
+            current_date_text = page.evaluate("""() => {
+                const els = Array.from(document.querySelectorAll('header button, header div, header span, .top-bar div, .top-bar span, .header div, .header span, button, span, div'));
+                const dateEl = els.find(e => {
+                    const t = (e.innerText || '').trim();
+                    const r = e.getBoundingClientRect();
+                    return r.top < 100 && r.left >= 120 && r.left <= 750 && r.width >= 35 && /\\d{1,2}\\s+[A-Za-z]{3}/.test(t);
+                });
+                return dateEl ? (dateEl.innerText || '').trim() : '';
+            }""")
+            print(f"Current visible dashboard date: '{current_date_text}'", flush=True)
+            if not current_date_text:
+                break
+
+            match = re.search(r"(\d{1,2})\s+([A-Za-z]{3})", current_date_text)
+            if not match:
+                break
+
+            day = int(match.group(1))
+            month_str = match.group(2)
+            try:
+                dt_vis = datetime.strptime(f"{day} {month_str} {target_year}", "%d %b %Y")
+            except Exception:
+                break
+
+            diff_days = (target_dt.date() - dt_vis.date()).days
+            if diff_days == 0:
+                print(f"Target date reached: {current_date_text}", flush=True)
+                break
+            elif diff_days > 0:
+                print(f"Stepping date forward ({diff_days} days)...", flush=True)
+                page.evaluate("""() => {
+                    const icons = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
+                    const next = icons.find(i => ((i.innerText || '').trim() === 'chevron_right' || (i.innerText || '').trim() === 'arrow_forward') && i.getBoundingClientRect().top < 100);
+                    if (next) (next.closest('button') || next).click();
+                }""")
+                page.wait_for_timeout(1000)
+            else:
+                print(f"Stepping date backward ({abs(diff_days)} days)...", flush=True)
+                page.evaluate("""() => {
+                    const icons = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
+                    const prev = icons.find(i => ((i.innerText || '').trim() === 'chevron_left' || (i.innerText || '').trim() === 'arrow_back') && i.getBoundingClientRect().top < 100);
+                    if (prev) (prev.closest('button') || prev).click();
+                }""")
+                page.wait_for_timeout(1000)
+    except Exception as exc:
+        print(f"Date adjustment warning: {exc}", flush=True)
+
+    return target_date_str
 
 def _dismiss_onboarding_if_present(page: Page) -> None:
     """Dismiss any Syrve update / onboarding popup (e.g. 'Menu updated', 'Next', 'Got it')."""
@@ -444,22 +510,54 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
 
         opened = False
 
-        # 1. Try clicking current store name in header (e.g. Al Khobar WH, WH005, or any branch)
-        for name_candidate in ["Al Khobar WH", "Al Khobar", "WH005", "Store Ops", *all_branch_codes]:
-            try:
-                loc = page.locator(f"text={name_candidate}").first
-                if loc.is_visible(timeout=1000):
-                    loc.click(timeout=2000, force=True)
-                    page.wait_for_timeout(1500)
-                    body_text = page.locator("body").inner_text(timeout=2000)
-                    if any(k in body_text for k in ["Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "Selected ", "WH005"]):
-                        opened = True
-                        print(f"{branch_code}: opened selector by clicking store text '{name_candidate}'", flush=True)
-                        break
-            except Exception:
-                continue
+        # 1. Click the store button in the top bar (top < 100px, left between 70px and 600px)
+        try:
+            opened_js = page.evaluate("""() => {
+                const elements = Array.from(document.querySelectorAll('header button, header div, header span, header [role="button"], mat-toolbar button, .top-bar button, .top-bar div, button, div, span'));
+                const cand = elements.find(el => {
+                    const t = (el.innerText || '').trim();
+                    const r = el.getBoundingClientRect();
+                    return r.top < 100 && r.left >= 70 && r.left <= 600 && r.width >= 35 && r.height >= 18 && (
+                        t.includes('WH') || t.includes('B0') || t.includes('B1') || t.includes('B2') ||
+                        t.includes('B3') || t.includes('B4') || t.includes('B5') || t.includes('B6') ||
+                        t.includes('B7') || t.includes('B8') || t.includes('B9') || t.includes('Al Khobar') ||
+                        t.includes('Hail') || t.includes('Unaizah') || t.includes('Buraidah') ||
+                        t.includes('Break') || t.includes('Store') || t.includes('storefront')
+                    ) && !t.includes('Store Ops') && !t.includes('Key Metrics');
+                });
+                if (cand) {
+                    const btn = cand.closest('button') || cand.closest('[role="button"]') || cand;
+                    btn.click();
+                    return {ok: true, text: (btn.innerText || cand.innerText || '').trim()};
+                }
+                return {ok: false};
+            }""")
+            if opened_js and opened_js.get("ok"):
+                page.wait_for_timeout(1500)
+                body_text = page.locator("body").inner_text(timeout=2000)
+                if any(k in body_text for k in ["Select location", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
+                    opened = True
+                    print(f"{branch_code}: opened selector via topbar store button: {opened_js}", flush=True)
+        except Exception:
+            pass
 
-        # 2. Try standard store selectors
+        # 2. Try candidate store texts
+        if not opened:
+            for name_candidate in ["Al Khobar WH", "Al Khobar", "WH005", *all_branch_codes]:
+                try:
+                    loc = page.locator(f"text={name_candidate}").first
+                    if loc.is_visible(timeout=1000):
+                        loc.click(timeout=2000, force=True)
+                        page.wait_for_timeout(1500)
+                        body_text = page.locator("body").inner_text(timeout=2000)
+                        if any(k in body_text for k in ["Select location", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "Selected ", "WH005"]):
+                            opened = True
+                            print(f"{branch_code}: opened selector by clicking store text '{name_candidate}'", flush=True)
+                            break
+                except Exception:
+                    continue
+
+        # 3. Try standard store selectors
         if not opened:
             for selector in [
                 "resto-store-selector .store-picker",
@@ -481,37 +579,12 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
                         loc.click(timeout=3000, force=True)
                         page.wait_for_timeout(1500)
                         body_text = page.locator("body").inner_text(timeout=2000)
-                        if any(k in body_text for k in ["Store", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
+                        if any(k in body_text for k in ["Select location", "Store", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
                             opened = True
                             print(f"{branch_code}: opened selector using {selector}", flush=True)
                             break
                 except Exception as exc:
                     pass
-
-        # 3. JS evaluate fallback searching top bar for store button/dropdown
-        if not opened:
-            try:
-                opened_js = page.evaluate("""() => {
-                    const els = Array.from(document.querySelectorAll('button, div, span, a, mat-icon'));
-                    const storeEl = els.find(e => {
-                        const t = (e.innerText || '').trim();
-                        const r = e.getBoundingClientRect();
-                        return r.top < 120 && r.width > 20 && r.height > 10 && (t.includes('Al Khobar') || t.includes('WH005') || t.includes('Store') || t === 'storefront' || t.includes('B01'));
-                    });
-                    if (storeEl) {
-                        (storeEl.closest('button') || storeEl.closest('[role="button"]') || storeEl).click();
-                        return true;
-                    }
-                    return false;
-                }""")
-                if opened_js:
-                    page.wait_for_timeout(2000)
-                    body_text = page.locator("body").inner_text(timeout=2000)
-                    if any(k in body_text for k in ["Store", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
-                        opened = True
-                        print(f"{branch_code}: opened selector via topbar JS search", flush=True)
-            except Exception:
-                pass
 
         if not opened:
             raise RuntimeError("Location selector did not open; cannot choose branch")
