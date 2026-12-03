@@ -578,7 +578,38 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
 
         _debug_dump(page, f"branch_{branch_code}_select_location_opened")
 
-        # 1. Uncheck any currently checked stores in the dialog
+        # 1. Check if the opened menu is a direct single-select location list (e.g. "Select location")
+        clicked_direct = page.evaluate("""(code) => {
+            const c = String(code).toUpperCase().trim();
+            const items = Array.from(document.querySelectorAll('mat-option, [role="option"], .mat-menu-item, .mat-list-item, button, a, li, div, span'));
+            const match = items.find(el => {
+                const t = (el.innerText || '').toUpperCase().trim();
+                const r = el.getBoundingClientRect();
+                return r.width > 20 && r.height > 10 && (
+                    t.startsWith(c + ' ') ||
+                    t.startsWith(c + ',') ||
+                    t.startsWith(c + '-') ||
+                    t.startsWith(c + '\t') ||
+                    t === c ||
+                    t.includes(c + ' ')
+                );
+            });
+            if (match) {
+                const target = match.closest('button') || match.closest('a') || match.closest('mat-option') || match.closest('.mat-menu-item') || match;
+                target.click();
+                return {ok: true, text: (target.innerText || '').trim()};
+            }
+            return {ok: false};
+        }""", branch_code)
+
+        if clicked_direct and clicked_direct.get("ok"):
+            print(f"{branch_code}: selected branch directly from location dropdown: {clicked_direct}", flush=True)
+            page.wait_for_timeout(2500)
+            _debug_dump(page, f"branch_{branch_code}_selected")
+            print(f"{branch_code}: branch step finished.", flush=True)
+            return
+
+        # 2. Multi-select dialog variant: uncheck any currently checked stores in the dialog
         uncheck_res = page.evaluate("""() => {
             const dlgs = Array.from(document.querySelectorAll('mat-dialog-container, resto-store-picker-dialog, [role="dialog"], .store-picker-dialog, .mat-drawer.mat-drawer-opened, .mat-drawer'));
             const dlg = dlgs.find(d => (d.innerText || '').includes('Stores') || (d.innerText || '').includes('Selected '));
@@ -592,11 +623,11 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
         print(f"{branch_code}: uncheck existing stores: {uncheck_res}", flush=True)
         page.wait_for_timeout(600)
 
-        # 2. Search for the target branch
+        # 3. Search for the target branch
         search_store(branch_code)
         page.wait_for_timeout(800)
 
-        # 3. Check the target branch in the search results
+        # 4. Check the target branch in the search results
         selected = set_checkbox(branch_code, True)
         if not selected.get("found"):
             # Fallback: clear search and try scrolling container
