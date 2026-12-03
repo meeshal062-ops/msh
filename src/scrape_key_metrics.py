@@ -144,12 +144,13 @@ def _clean_value(value: str) -> str:
 def _value_after_label(text: str, labels: Iterable[str]) -> str:
     """Extract the first visible value appearing after one of the labels."""
     for label in labels:
-        pattern = rf"{re.escape(label)}\s*\n?\s*([^\n]+)"
+        pattern = rf"(?:^|\n)\s*{re.escape(label)}\s*\n+\s*([^\n]+)"
         match = re.search(pattern, text, flags=re.IGNORECASE)
         if match:
             line = _clean_value(match.group(1))
             line = re.split(r"\(|\+\d+%|-\d+%|↑|↓", line)[0].strip()
-            return line
+            if line:
+                return line
     return ""
 
 
@@ -805,31 +806,59 @@ def _extract_top_items_by_qty_from_svg(page: Page, branch_code: str) -> list[Ite
     return items
 
 
-def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: list[ItemMetric]) -> str:
-    lines = [f"تقرير Key Metrics - اليوم السابق", f"التاريخ: {report_date}", ""]
+def _money_to_float(value: str) -> float:
+    if not value:
+        return 0.0
+    cleaned = re.sub(r"[^\d.]", "", value.replace(",", ""))
+    try:
+        return float(cleaned)
+    except Exception:
+        return 0.0
+
+
+def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: list[ItemMetric], sales_target: float = 67059) -> str:
+    total_sales = sum(_money_to_float(m.sales) for m in metrics)
+    total_net = sum(_money_to_float(m.net_revenue) for m in metrics)
+    total_bills = sum(int(re.sub(r"\D", "", m.bills) or 0) for m in metrics)
+    total_discount = sum(_money_to_float(m.discount) for m in metrics)
+    target_achievement = (total_net / sales_target * 100) if sales_target else 0
+    target_gap = total_net - sales_target
+
+    lines = [
+        f"📊 *تقرير Key Metrics - اليوم السابق*",
+        f"📅 *التاريخ:* {report_date}",
+        "",
+        f"💰 *إجمالي صافي المبيعات:* {total_net:,.2f} SAR",
+        f"🎯 *الهدف المستهدف:* {sales_target:,.2f} SAR",
+        f"📈 *نسبة تحقيق الهدف:* {target_achievement:.2f}%",
+        f"⚖️ *الفارق عن الهدف:* {target_gap:+,.2f} SAR",
+        f"🧾 *إجمالي عدد الفواتير:* {total_bills:,}",
+        f"🏷️ *إجمالي الخصومات:* {total_discount:,.2f} SAR",
+        "=" * 32,
+        "",
+    ]
+
     by_branch_items: dict[str, list[ItemMetric]] = {}
     for item in items:
         by_branch_items.setdefault(item.branch_code, []).append(item)
 
     for m in metrics:
         lines.extend([
-            f"الفرع: {m.branch_code}",
-            f"إجمالي المبيعات: {m.sales or '-'}",
-            f"صافي الإيرادات: {m.net_revenue or '-'}",
-            f"عدد الفواتير/BILLS: {m.bills or '-'}",
-            f"متوسط الإنفاق: {m.average_spend or '-'}",
-            f"VAT: {m.vat or '-'}",
-            f"الخصم: {m.discount or '-'}",
-            "أكثر 10 أصناف مبيعًا حسب الكمية:",
+            f"📍 *الفرع: {m.branch_code}*",
+            f"• إجمالي المبيعات: {m.sales or '-'}",
+            f"• صافي الإيرادات: {m.net_revenue or '-'}",
+            f"• عدد الفواتير: {m.bills or '-'}",
+            f"• متوسط الإنفاق: {m.average_spend or '-'}",
+            f"• الخصم: {m.discount or '-'}",
+            f"• الضريبة (VAT): {m.vat or '-'}",
         ])
         branch_items = by_branch_items.get(m.branch_code, [])
         if branch_items:
-            for item in branch_items:
-                lines.append(f"{item.rank}. {item.item_name} - {item.qty}")
-            lines.append(f"أقل صنف ضمن قائمة Top 10: {branch_items[-1].item_name} - {branch_items[-1].qty}")
-        else:
-            lines.append("لم يتم استخراج الأصناف من الرسم.")
-        lines.append("-" * 35)
+            lines.append("أكثر الأصناف مبيعًا:")
+            for item in branch_items[:5]:
+                lines.append(f"  {item.rank}. {item.item_name} ({item.qty})")
+        lines.append("-" * 30)
+
     return "\n".join(lines)
 
 
@@ -883,9 +912,18 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
         df.to_excel(writer, index=False, sheet_name="Key Metrics")
         items_df.to_excel(writer, index=False, sheet_name="Top Items Qty")
 
-    plain_text = _format_plain_text(report_date, results, all_items)
+    total_net = sum(_money_to_float(r.net_revenue) for r in results)
+    total_sales = sum(_money_to_float(r.sales) for r in results)
+    total_bills = sum(int(re.sub(r"\D", "", r.bills) or 0) for r in results)
+    total_discount = sum(_money_to_float(r.discount) for r in results)
+    target = float(settings.sales_target or 67059)
+    target_achievement = (total_net / target * 100) if target else 0
+    target_gap = total_net - target
+    target_color = "#047857" if target_achievement >= 100 else "#b45309"
+
+    plain_text = _format_plain_text(report_date, results, all_items, target)
     rows = "".join(
-        f"<tr><td>{r.branch_code}</td><td>{r.sales}</td><td>{r.net_revenue}</td><td>{r.bills}</td><td>{r.average_spend}</td><td>{r.vat}</td><td>{r.discount}</td></tr>"
+        f"<tr><td><b>{r.branch_code}</b></td><td>{r.sales}</td><td><b>{r.net_revenue}</b></td><td>{r.bills}</td><td>{r.average_spend}</td><td>{r.vat}</td><td>{r.discount}</td></tr>"
         for r in results
     )
     items_html = "".join(
@@ -896,17 +934,34 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
     <div dir="rtl" style="font-family: Arial, sans-serif; line-height: 1.7">
       <h2>تقرير Key Metrics - اليوم السابق</h2>
       <p><b>التاريخ:</b> {report_date}</p>
+
+      <div style="display:flex; gap:16px; margin:16px 0;">
+        <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:14px; flex:1;">
+          <div style="font-size:12px; color:#047857; font-weight:bold;">إجمالي صافي المبيعات</div>
+          <div style="font-size:24px; font-weight:bold; color:#064e3b; margin-top:4px;">{total_net:,.2f} SAR</div>
+        </div>
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:14px; flex:1;">
+          <div style="font-size:12px; color:#475569; font-weight:bold;">نسبة تحقيق الهدف ({target:,.2f} SAR)</div>
+          <div style="font-size:24px; font-weight:bold; color:{target_color}; margin-top:4px;">{target_achievement:.2f}%</div>
+          <div style="font-size:11px; color:#6b7280; margin-top:2px;">الفارق: {target_gap:+,.2f} SAR</div>
+        </div>
+      </div>
+
       <h3>ملخص الفروع</h3>
-      <table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse">
-        <tr><th>الفرع</th><th>إجمالي المبيعات</th><th>صافي الإيرادات</th><th>Bills</th><th>متوسط الإنفاق</th><th>VAT</th><th>الخصم</th></tr>
+      <table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width:100%;">
+        <tr style="background:#f3f4f6;"><th>الفرع</th><th>إجمالي المبيعات</th><th>صافي الإيرادات</th><th>عدد الفواتير</th><th>متوسط الإنفاق</th><th>VAT</th><th>الخصم</th></tr>
         {rows}
+        <tr style="font-weight:bold; background:#ecfdf5;">
+          <td>الإجمالي</td>
+          <td>{total_sales:,.2f}</td>
+          <td>{total_net:,.2f}</td>
+          <td>{total_bills:,}</td>
+          <td>-</td>
+          <td>-</td>
+          <td>{total_discount:,.2f}</td>
+        </tr>
       </table>
-      <h3>أكثر 10 أصناف مبيعًا حسب الكمية</h3>
-      <table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse">
-        <tr><th>الفرع</th><th>الترتيب</th><th>الصنف</th><th>الكمية</th></tr>
-        {items_html}
-      </table>
-      <p>ملاحظة: الأقل هنا هو آخر صنف داخل قائمة Top 10 المعروضة في Syrve، وليس أقل صنف من جميع الأصناف إلا إذا وفر النظام تقريرًا شاملًا بكل الأصناف.</p>
+      {"<h3>أكثر 10 أصناف مبيعًا حسب الكمية</h3><table border='1' cellpadding='8' cellspacing='0' style='border-collapse: collapse; width:100%;'><tr style='background:#f3f4f6;'><th>الفرع</th><th>الترتيب</th><th>الصنف</th><th>الكمية</th></tr>" + items_html + "</table>" if all_items else ""}
     </div>
     """
     return report_path, html, plain_text
