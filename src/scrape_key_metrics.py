@@ -277,20 +277,25 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
     print(f"Setting report date to target: {target_date_str}...", flush=True)
 
     # 1. Switch to Day view 'D' if available in period switcher
-    try:
-        page.evaluate("""() => {
-            const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button'));
-            const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
-            if (dayBtn) dayBtn.click();
-        }""")
-        page.wait_for_timeout(1000)
-    except Exception:
-        pass
+    for _ in range(4):
+        try:
+            page.evaluate("""() => {
+                const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button, [role="button"], [role="radio"]'));
+                const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
+                if (dayBtn) {
+                    const target = dayBtn.closest('button') || dayBtn.closest('[role="button"]') || dayBtn;
+                    target.click();
+                    target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+                }
+            }""")
+            page.wait_for_timeout(1000)
+        except Exception:
+            pass
 
     # 2. Adjust date forward or backward if arrows exist in header
     try:
         target_year = target_dt.year
-        for attempt in range(12):
+        for attempt in range(15):
             current_date_text = page.evaluate("""() => {
                 const els = Array.from(document.querySelectorAll('header button, header div, header span, .top-bar div, .top-bar span, .header div, .header span, button, span, div'));
                 const dateEl = els.find(e => {
@@ -303,6 +308,21 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
             print(f"Date check attempt {attempt + 1}: visible date = '{current_date_text}'", flush=True)
             if not current_date_text:
                 break
+
+            # If date still shows a range like "30 Nov—6 Dec '26", re-click D
+            if "—" in current_date_text or "–" in current_date_text or " - " in current_date_text:
+                print("Visible date is a range/week; clicking 'D' button...", flush=True)
+                page.evaluate("""() => {
+                    const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button, [role="button"], [role="radio"]'));
+                    const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
+                    if (dayBtn) {
+                        const target = dayBtn.closest('button') || dayBtn.closest('[role="button"]') || dayBtn;
+                        target.click();
+                        target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+                    }
+                }""")
+                page.wait_for_timeout(1200)
+                continue
 
             dt_vis = None
             m_alpha = re.search(r"(\d{1,2})\s+([A-Za-z]{3})(?:\s*'?(\d{2,4}))?", current_date_text)
