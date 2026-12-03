@@ -220,8 +220,8 @@ def _login_if_needed(page: Page, settings: Settings) -> None:
 
 
 def _open_key_metrics(page: Page, settings: Settings) -> None:
-    print("Opening Reports -> Key Metrics...", flush=True)
-    """Open Business -> Reports -> Key Metrics (under Profit & Loss Report)."""
+    print("Checking Key Metrics page...", flush=True)
+    """Open Business -> Reports -> Key Metrics if not already open."""
     try:
         page.wait_for_load_state("domcontentloaded", timeout=15000)
     except Exception:
@@ -229,12 +229,17 @@ def _open_key_metrics(page: Page, settings: Settings) -> None:
     page.wait_for_timeout(2000)
     _dismiss_onboarding_if_present(page)
 
-    # If already inside Key Metrics
+    # 1. If URL or page is already on Key Metrics / Store Ops dashboard, return immediately
+    if "rgm/dashboard" in page.url or "storeops" in page.url:
+        print(f"Already on Key Metrics dashboard ({page.url}).", flush=True)
+        return
+
     try:
         is_active = page.evaluate("""() => {
             const h = Array.from(document.querySelectorAll('h1, h2, h3, .page-title, .report-title, [data-qa="report-name"], mat-card-title, .header-title'));
-            if (h.some(el => (el.innerText || '').includes('Key Metrics') || (el.innerText || '').includes('المؤشرات الرئيسية'))) return true;
+            if (h.some(el => (el.innerText || '').includes('Key Metrics') || (el.innerText || '').includes('المؤشرات الرئيسية') || (el.innerText || '').includes('Store Ops'))) return true;
             const body = document.body.innerText || '';
+            if ((body.includes('SALES') || body.includes('المبيعات')) && (body.includes('NET REVENUE') || body.includes('صافي الإيرادات'))) return true;
             if (body.includes('Top 10 items') && (body.includes('By Number Sold') || body.includes('By Revenue'))) return true;
             return false;
         }""")
