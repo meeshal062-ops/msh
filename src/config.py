@@ -16,7 +16,7 @@ def _bool(name: str, default: str = "false") -> bool:
 @dataclass(frozen=True)
 class Settings:
     # Syrve
-    syrve_url: str = _get("SYRVE_URL", "https://half-million-co.syrve.app/dashboard/index.html#/dashboard/174327")
+    syrve_url: str = _get("SYRVE_URL", "https://half-million-co.syrve.app/storeops/index.html#/rgm/dashboard/185485")
     syrve_username: str = _get("SYRVE_USERNAME")
     syrve_password: str = _get("SYRVE_PASSWORD")
     syrve_report_url: str = _get("SYRVE_REPORT_URL")

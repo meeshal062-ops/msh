@@ -581,21 +581,23 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
         # 1. Check if the opened menu is a direct single-select location list (e.g. "Select location")
         clicked_direct = page.evaluate("""(code) => {
             const c = String(code).toUpperCase().trim();
-            const items = Array.from(document.querySelectorAll('mat-option, [role="option"], .mat-menu-item, .mat-list-item, button, a, li, div, span'));
-            const match = items.find(el => {
+            const all = Array.from(document.querySelectorAll('mat-option, [role="option"], .mat-menu-item, .mat-list-item, button, a, li, div, span'));
+            const matching = all.filter(el => {
                 const t = (el.innerText || '').toUpperCase().trim();
                 const r = el.getBoundingClientRect();
-                return r.width > 20 && r.height > 10 && (
+                return r.width > 20 && r.height >= 15 && r.height <= 70 && t.length < 80 && (
                     t.startsWith(c + ' ') ||
                     t.startsWith(c + ',') ||
                     t.startsWith(c + '-') ||
                     t.startsWith(c + '\t') ||
-                    t === c ||
-                    t.includes(c + ' ')
+                    t === c
                 );
             });
-            if (match) {
-                const target = match.closest('button') || match.closest('a') || match.closest('mat-option') || match.closest('.mat-menu-item') || match;
+            if (matching.length > 0) {
+                // Pick the specific innermost element with the shortest text
+                matching.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+                const target = matching[0];
+                target.scrollIntoView?.();
                 target.click();
                 return {ok: true, text: (target.innerText || '').trim()};
             }
