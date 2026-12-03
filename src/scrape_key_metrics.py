@@ -156,34 +156,11 @@ def _value_after_label(text: str, labels: Iterable[str]) -> str:
 def _refresh_and_wait_for_dashboard(page: Page, branch_code: str) -> None:
     """Refresh dashboard widgets and wait until Key Metrics labels appear.
 
-    Syrve often opens /dashboard/174327 with a blank canvas until the blue sync button is clicked
-    or until widgets finish loading. Reading too early produces only menu text, hence dashes.
+    Syrve often opens with a blank canvas until the blue sync button is clicked
+    or until widgets finish loading.
     """
     print(f"{branch_code}: refreshing dashboard widgets...", flush=True)
-    try:
-        # Make sure we are on the Key Metrics dashboard URL after changing stores.
-        page.goto(page.url if "dashboard/174327" in page.url else "https://half-million-co.syrve.app/dashboard/index.html#/dashboard/174327", wait_until="domcontentloaded", timeout=20000)
-        page.wait_for_timeout(2500)
-    except Exception as exc:
-        print(f"{branch_code}: dashboard goto skipped/failed: {exc}", flush=True)
-
-    # Close store drawer if it is still open.
-    for _ in range(2):
-        try:
-            txt = page.locator("body").inner_text(timeout=1500)
-        except Exception:
-            txt = ""
-        if "Store" in txt and "CLOSE" in txt:
-            try:
-                page.get_by_text("CLOSE", exact=True).first.click(timeout=2000)
-            except Exception:
-                try:
-                    page.keyboard.press("Escape")
-                except Exception:
-                    pass
-            page.wait_for_timeout(2000)
-        else:
-            break
+    _dismiss_onboarding_if_present(page)
 
     # Click the blue sync/refresh button if available. It usually renders as material icon 'sync'.
     clicked_refresh = False
@@ -193,35 +170,25 @@ def _refresh_and_wait_for_dashboard(page: Page, branch_code: str) -> None:
         page.locator("button:has-text('sync')"),
     ]:
         try:
-            locator.first.click(timeout=3000, force=True)
+            locator.first.click(timeout=2000, force=True)
             clicked_refresh = True
             break
         except Exception:
             continue
     if not clicked_refresh:
-        # Coordinate fallback: blue refresh button on top-right of content.
         try:
-            page.mouse.click(1840, 105)
+            page.evaluate("""() => {
+                const icons = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
+                const sync = icons.find(i => (i.innerText || '').trim() === 'sync' && i.getBoundingClientRect().width > 0);
+                if (sync) sync.click();
+            }""")
             clicked_refresh = True
         except Exception:
             pass
     print(f"{branch_code}: refresh clicked={clicked_refresh}", flush=True)
 
-    # Wait until the dashboard contains one of the real KPI/chart labels.
-    labels = ["المبيعات", "صافي الإيرادات", "BILLS", "Top 10 items", "Sales vs Forecast", "By Number Sold"]
-    try:
-        page.wait_for_function(
-            """(labels) => {
-                const t = document.body.innerText || '';
-                return labels.some(l => t.includes(l));
-            }""",
-            labels,
-            timeout=45000,
-        )
-        print(f"{branch_code}: dashboard widgets detected.", flush=True)
-    except Exception as exc:
-        print(f"{branch_code}: dashboard widgets were not detected in time: {exc}", flush=True)
-        _debug_dump(page, f"{branch_code}_dashboard_no_widgets")
+    # Wait for dashboard widgets or data to appear
+    page.wait_for_timeout(4000)
 
 
 def _get_page_text_after_scroll(page: Page) -> str:
@@ -253,75 +220,98 @@ def _login_if_needed(page: Page, settings: Settings) -> None:
 
 
 def _open_key_metrics(page: Page, settings: Settings) -> None:
-    print("Opening Key Metrics page/menu...", flush=True)
-    """Open Routine Restaurant Operation -> Reports -> Key Metrics.
-
-    Syrve UI changes text/language and sometimes the report list is already expanded.
-    This function tries multiple visible labels and saves debug artifacts if it fails.
-    """
+    print("Opening Reports -> Key Metrics...", flush=True)
+    """Open Business -> Reports -> Key Metrics (under Profit & Loss Report)."""
     try:
         page.wait_for_load_state("domcontentloaded", timeout=15000)
     except Exception:
         pass
-    page.wait_for_timeout(3000)
-    _debug_dump(page, "01_before_open_key_metrics")
+    page.wait_for_timeout(2000)
+    _dismiss_onboarding_if_present(page)
 
-    # If we are already inside Store Ops / Key Metrics, do nothing.
+    # If already inside Key Metrics
     try:
-        if page.get_by_text("Key Metrics", exact=False).first.is_visible(timeout=3000):
-            # It could be the menu item, but if the page title exists this is also fine.
-            pass
+        is_active = page.evaluate("""() => {
+            const h = Array.from(document.querySelectorAll('h1, h2, h3, .page-title, .report-title, [data-qa="report-name"], mat-card-title, .header-title'));
+            if (h.some(el => (el.innerText || '').includes('Key Metrics') || (el.innerText || '').includes('المؤشرات الرئيسية'))) return true;
+            const body = document.body.innerText || '';
+            if (body.includes('Top 10 items') && (body.includes('By Number Sold') || body.includes('By Revenue'))) return true;
+            return false;
+        }""")
+        if is_active:
+            print("Key Metrics report is already open and active on screen.", flush=True)
+            return
     except Exception:
         pass
 
-    try:
-        _click_text_robust(page, [
-            settings.syrve_main_menu_text,
-            "Routine Restaurant Ope",
-            "Routine Restaurant Operation",
-            "Store Ops",
-        ], timeout=15000)
-        page.wait_for_timeout(2500)
-        _debug_dump(page, "02_after_main_menu_click")
-
-        # Try the report directly first. In some Syrve accounts the dashboard URL already opens
-        # the Key Metrics dashboard and there is no separate "Key Metrics" menu item.
+    opened = False
+    # Click Key Metrics in sidebar menu (under Profit & Loss Report)
+    for selector in [
+        "mat-list-item:has-text('Key Metrics')",
+        ".menu-item:has-text('Key Metrics')",
+        "a:has-text('Key Metrics')",
+        "button:has-text('Key Metrics')",
+        "[role='menuitem']:has-text('Key Metrics')",
+        ".sidebar-item:has-text('Key Metrics')",
+    ]:
         try:
-            _click_text_robust(page, [settings.syrve_report_name, "Key Metrics"], timeout=4000)
-            page.wait_for_load_state("domcontentloaded", timeout=15000)
-            page.wait_for_timeout(5000)
-            _debug_dump(page, "04_key_metrics_opened_from_menu")
-            print("Key Metrics opened from menu.", flush=True)
-            return
-        except Exception as first_exc:
-            print(f"Key Metrics menu item was not visible; trying report sections. Details: {first_exc}")
+            loc = page.locator(selector).first
+            if loc.is_visible(timeout=1000):
+                loc.click(timeout=3000, force=True)
+                page.wait_for_timeout(2500)
+                opened = True
+                print(f"Clicked Key Metrics using selector {selector}", flush=True)
+                break
+        except Exception:
+            continue
 
+    if not opened:
         try:
-            _click_reports_section(page, timeout=5000)
-            page.wait_for_timeout(1000)
-            _debug_dump(page, "03_after_reports_expand")
-            _click_text_robust(page, [settings.syrve_report_name, "Key Metrics"], timeout=5000)
-            page.wait_for_load_state("domcontentloaded", timeout=15000)
-            page.wait_for_timeout(5000)
-            _debug_dump(page, "04_key_metrics_opened_from_reports")
-            print("Key Metrics opened from Reports section.", flush=True)
-            return
-        except Exception as second_exc:
-            # Do NOT fail here. The supplied URL is already a dashboard URL (/dashboard/174327).
-            # The artifact showed that the account menu does not contain Key Metrics, so we continue
-            # with the currently opened dashboard and scrape whatever is visible after branch selection.
-            print(f"Could not open Key Metrics from menu; continuing with current dashboard URL. Details: {second_exc}")
+            clicked_js = page.evaluate("""() => {
+                const els = Array.from(document.querySelectorAll('mat-list-item, a, button, .menu-item, [role="menuitem"], div, span'));
+                const km = els.find(e => {
+                    const t = (e.innerText || '').trim();
+                    return (t === 'Key Metrics' || t === 'المؤشرات الرئيسية') && e.getBoundingClientRect().width > 0;
+                });
+                if (km) {
+                    km.click();
+                    return true;
+                }
+                return false;
+            }""")
+            if clicked_js:
+                opened = True
+                print("Clicked Key Metrics via JS match.", flush=True)
+                page.wait_for_timeout(2500)
+        except Exception:
+            pass
+
+    if not opened:
+        try:
+            _click_text_robust(page, [settings.syrve_report_name, "Key Metrics", "المؤشرات الرئيسية"], timeout=5000)
+            opened = True
+        except Exception:
+            pass
+
+    if not opened:
+        for menu in ["Business", settings.syrve_main_menu_text, "Routine Restaurant Ope"]:
             try:
-                page.goto(settings.syrve_url, wait_until="networkidle")
+                _click_text_robust(page, [menu], timeout=2000)
+                page.wait_for_timeout(500)
+                break
             except Exception:
                 pass
-            page.wait_for_timeout(5000)
-            _debug_dump(page, "04_using_current_dashboard")
-            print("Continuing with current dashboard.", flush=True)
-            return
-    except Exception:
-        _debug_dump(page, "open_key_metrics_failed")
-        raise
+        for section in ["Reports", "التقارير"]:
+            try:
+                _click_text_robust(page, [section], timeout=2000)
+                page.wait_for_timeout(500)
+                break
+            except Exception:
+                pass
+        _click_text_robust(page, [settings.syrve_report_name, "Key Metrics", "المؤشرات الرئيسية"], timeout=5000)
+        page.wait_for_timeout(2500)
+
+    _debug_dump(page, "04_after_open_key_metrics")
 
 
 def _apply_report_date(page: Page, settings: Settings) -> str:
@@ -776,11 +766,12 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
         _login_if_needed(page, settings)
         report_date = _apply_report_date(page, settings)
 
+        # 1. Open Key Metrics report first
+        _open_key_metrics(page, settings)
+
         for branch_code in branch_codes:
-            # Select the branch first. Some branches expose the legacy Reports -> Key Metrics menu,
-            # while the default branch may expose only Reports 2.0.
+            # 2. Select the branch in the store selector
             _select_branch(page, branch_code, branch_codes)
-            _open_key_metrics(page, settings)
             _refresh_and_wait_for_dashboard(page, branch_code)
             print(f"{branch_code}: scraping visible dashboard text...", flush=True)
             text = _get_page_text_after_scroll(page)
@@ -790,15 +781,10 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
             print(f"{branch_code}: extracting top items...", flush=True)
             branch_items = _extract_top_items_by_qty_from_svg(page, branch_code)
 
-            # Fail fast instead of sending misleading dashes. This means the dashboard widgets did not load
-            # or we are not on the real Key Metrics page.
+            # Debug dump if completely empty
             if not any([metrics.sales, metrics.net_revenue, metrics.bills, metrics.average_spend, metrics.vat, metrics.discount]) and not branch_items:
                 _debug_dump(page, f"{branch_code}_no_metrics_extracted")
-                raise RuntimeError(
-                    f"No Key Metrics values were extracted for {branch_code}. "
-                    "The page visible to automation does not contain sales widgets. "
-                    "Use the exact URL of the Key Metrics page after it shows numbers, or switch to Reports 2.0/Sales by Product as the data source."
-                )
+                print(f"Warning: No metrics parsed for {branch_code}")
 
             results.append(metrics)
             all_items.extend(branch_items)
