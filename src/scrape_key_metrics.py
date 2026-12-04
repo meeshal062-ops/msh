@@ -874,11 +874,14 @@ def _branch_display_name(branch_code: str, fallback: str = "") -> str:
 def _money_to_float(value: str) -> float:
     if not value:
         return 0.0
-    cleaned = re.sub(r"[^\d.]", "", value.replace(",", ""))
-    try:
-        return float(cleaned)
-    except Exception:
-        return 0.0
+    cleaned = value.replace("ر.س", "").replace("SAR", "").replace("SR", "").replace(",", "").strip()
+    match = re.search(r"[-+]?\d+(?:\.\d+)?", cleaned)
+    if match:
+        try:
+            return float(match.group(0))
+        except Exception:
+            pass
+    return 0.0
 
 
 def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: list[ItemMetric], sales_target: float = 67059) -> str:
@@ -917,12 +920,12 @@ def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: li
         branch_title = _branch_display_name(m.branch_code)
         lines.extend([
             f"Branch: {branch_title}",
-            f"Net Sales: {m.net_revenue or '-'} SAR",
-            f"Gross Sales: {m.sales or '-'} SAR",
-            f"Orders (Bills): {m.bills or '-'}",
-            f"Average Order Amount: {m.average_spend or '-'} SAR",
-            f"Discount Amount: {m.discount or '-'} SAR",
-            f"VAT: {m.vat or '-'} SAR",
+            f"Net Sales: {_money_to_float(m.net_revenue):,.2f} SAR",
+            f"Gross Sales: {_money_to_float(m.sales):,.2f} SAR",
+            f"Orders (Bills): {int(re.sub(r'\\D', '', m.bills) or 0):,}",
+            f"Average Order Amount: {_money_to_float(m.average_spend):,.2f} SAR",
+            f"Discount Amount: {_money_to_float(m.discount):,.2f} SAR",
+            f"VAT: {_money_to_float(m.vat):,.2f} SAR",
         ])
         branch_items = by_branch_items.get(m.branch_code, [])
         if branch_items:
@@ -955,16 +958,13 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
         for branch_code in branch_codes:
             print(f"--- Processing {branch_code} ---", flush=True)
 
-            # 1. Ensure Day mode 'D' and set the target date
-            report_date = _apply_report_date(page, settings)
-
-            # 2. Select the branch in the store selector
+            # 1. Select the branch in the store selector
             _select_branch(page, branch_code, branch_codes)
 
-            # 3. Verify date is still target date after branch switch
+            # 2. Ensure Day mode 'D' and verify exact target date
             report_date = _apply_report_date(page, settings)
 
-            # 4. Refresh widgets and wait for dashboard
+            # 3. Refresh widgets and wait for dashboard
             _refresh_and_wait_for_dashboard(page, branch_code)
 
             print(f"{branch_code}: scraping visible dashboard text...", flush=True)
@@ -998,6 +998,7 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
     total_sales = sum(_money_to_float(r.sales) for r in results)
     total_bills = sum(int(re.sub(r"\D", "", r.bills) or 0) for r in results)
     total_discount = sum(_money_to_float(r.discount) for r in results)
+    total_vat = sum(_money_to_float(r.vat) for r in results)
     target = float(settings.sales_target or 67059)
     target_achievement = (total_net / target * 100) if target else 0
     target_gap = total_net - target
@@ -1020,7 +1021,7 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <div style="font-weight:bold; color:#111827;">{_branch_display_name(m.branch_code)}</div>
           </div>
-          <div style="font-size:18px; font-weight:bold; margin-top:6px; color:#111827;">{m.net_revenue or '-'} SAR</div>
+          <div style="font-size:18px; font-weight:bold; margin-top:6px; color:#111827;">{_money_to_float(m.net_revenue):,.2f} SAR</div>
           <div style="height:7px; background:#f3f4f6; border-radius:999px; overflow:hidden; margin-top:8px;">
             <div style="width:{((_money_to_float(m.net_revenue) / max_net) * 100) if max_net else 0:.1f}%; height:7px; background:#2563eb;"></div>
           </div>
@@ -1031,18 +1032,18 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
     )
 
     rows = "".join(
-        f"<tr><td><b>{_branch_display_name(m.branch_code)}</b></td><td><b>{m.net_revenue}</b></td><td>{m.sales}</td><td>{m.bills}</td><td>{m.average_spend}</td><td>{m.discount}</td><td>{m.vat}</td></tr>"
+        f"<tr><td><b>{_branch_display_name(m.branch_code)}</b></td><td><b>{_money_to_float(m.net_revenue):,.2f} SAR</b></td><td>{_money_to_float(m.sales):,.2f} SAR</td><td>{int(re.sub(r'\\D', '', m.bills) or 0):,}</td><td>{_money_to_float(m.average_spend):,.2f} SAR</td><td>{_money_to_float(m.discount):,.2f} SAR</td><td>{_money_to_float(m.vat):,.2f} SAR</td></tr>"
         for m in results
     )
     total_row = f"""
         <tr style="font-weight: bold; background: #ecfdf5;">
           <td>Total</td>
-          <td>{total_net:,.2f}</td>
-          <td>{total_sales:,.2f}</td>
+          <td>{total_net:,.2f} SAR</td>
+          <td>{total_sales:,.2f} SAR</td>
           <td>{total_bills:,}</td>
           <td>-</td>
-          <td>{total_discount:,.2f}</td>
-          <td>-</td>
+          <td>{total_discount:,.2f} SAR</td>
+          <td>{total_vat:,.2f} SAR</td>
         </tr>
     """
     html = f"""
@@ -1064,8 +1065,8 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
       </div>
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin: 10px 0 18px;">
-        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px;"><div style="font-size:11px; color:#64748b; font-weight:bold; text-transform:uppercase;">Best Branch</div><div style="font-size:18px; font-weight:bold; color:#0f172a;">{_branch_display_name(best_branch.branch_code) if best_branch else '-'}</div><div style="font-size:12px; color:#475569;">{best_branch.net_revenue if best_branch else '-'} SAR</div></div>
-        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px;"><div style="font-size:11px; color:#64748b; font-weight:bold; text-transform:uppercase;">Lowest Branch</div><div style="font-size:18px; font-weight:bold; color:#0f172a;">{_branch_display_name(lowest_branch.branch_code) if lowest_branch else '-'}</div><div style="font-size:12px; color:#475569;">{lowest_branch.net_revenue if lowest_branch else '-'} SAR</div></div>
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px;"><div style="font-size:11px; color:#64748b; font-weight:bold; text-transform:uppercase;">Best Branch</div><div style="font-size:18px; font-weight:bold; color:#0f172a;">{_branch_display_name(best_branch.branch_code) if best_branch else '-'}</div><div style="font-size:12px; color:#475569;">{f"{_money_to_float(best_branch.net_revenue):,.2f} SAR" if best_branch else '-'}</div></div>
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px;"><div style="font-size:11px; color:#64748b; font-weight:bold; text-transform:uppercase;">Lowest Branch</div><div style="font-size:18px; font-weight:bold; color:#0f172a;">{_branch_display_name(lowest_branch.branch_code) if lowest_branch else '-'}</div><div style="font-size:12px; color:#475569;">{f"{_money_to_float(lowest_branch.net_revenue):,.2f} SAR" if lowest_branch else '-'}</div></div>
       </div>
 
       <h3 style="margin-bottom:8px;">Branch Performance Snapshot</h3>
