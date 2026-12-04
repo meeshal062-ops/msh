@@ -277,23 +277,23 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
     target_year = target_dt.year
     print(f"Setting report date to exact target: {target_date_str}...", flush=True)
 
-    # 1. Switch to Day view 'D' if available in period switcher
+    # 1. Switch to Day view 'D' using exact mouse coordinates (x=747, y=25) + DOM click
     for _ in range(3):
         try:
+            page.mouse.click(747, 25)
             page.evaluate("""() => {
                 const els = Array.from(document.querySelectorAll('*'));
                 const dayEl = els.find(e => {
                     const t = (e.innerText || e.textContent || '').trim();
                     const r = e.getBoundingClientRect();
-                    return t === 'D' && r.top < 100 && r.width > 0 && r.height > 0;
+                    return t === 'D' && r.top < 60 && r.left >= 710 && r.left <= 780;
                 });
                 if (dayEl) {
                     const target = dayEl.closest('button') || dayEl.closest('[role="button"]') || dayEl;
                     target.click();
-                    target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
                 }
             }""")
-            page.wait_for_timeout(800)
+            page.wait_for_timeout(600)
         except Exception:
             pass
 
@@ -303,10 +303,10 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
             date_info = page.evaluate("""() => {
                 const els = Array.from(document.querySelectorAll('*'));
                 const dateEl = els.find(e => {
-                    if (e.children.length > 1) return false;
+                    if (e.children.length > 0) return false;
                     const t = (e.innerText || e.textContent || '').trim();
                     const r = e.getBoundingClientRect();
-                    return r.top < 100 && r.left >= 70 && r.left <= 850 && r.width >= 20 && (
+                    return r.top < 60 && r.left >= 530 && r.right <= 700 && r.width >= 20 && (
                         /\\d{1,2}\\s+[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}/.test(t)
                     );
                 });
@@ -324,30 +324,18 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
             }""")
 
             if not date_info:
-                print(f"Attempt {attempt + 1}: Date element not found in top bar", flush=True)
-                page.wait_for_timeout(1000)
+                print(f"Attempt {attempt + 1}: Date element not found in topbar range (530-700px)", flush=True)
+                page.wait_for_timeout(800)
                 continue
 
             current_date_text = date_info["text"]
             print(f"Attempt {attempt + 1}: visible date = '{current_date_text}'", flush=True)
 
-            # If date still shows a range like "30 Nov—6 Dec '26", re-click D
+            # If date still shows a range like "30 Nov—6 Dec '26", re-click D at (x=747, y=25)
             if "—" in current_date_text or "–" in current_date_text or " - " in current_date_text:
-                print("Visible date is still a week/range; clicking 'D' button...", flush=True)
-                page.evaluate("""() => {
-                    const els = Array.from(document.querySelectorAll('*'));
-                    const dayEl = els.find(e => {
-                        const t = (e.innerText || e.textContent || '').trim();
-                        const r = e.getBoundingClientRect();
-                        return t === 'D' && r.top < 100 && r.width > 0 && r.height > 0;
-                    });
-                    if (dayEl) {
-                        const target = dayEl.closest('button') || dayEl.closest('[role="button"]') || dayEl;
-                        target.click();
-                        target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
-                    }
-                }""")
-                page.wait_for_timeout(1000)
+                print("Visible date is still a week/range; clicking 'D' at (747, 25)...", flush=True)
+                page.mouse.click(747, 25)
+                page.wait_for_timeout(800)
                 continue
 
             dt_vis = None
@@ -384,42 +372,20 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
                 break
             elif diff_days > 0:
                 print(f"Stepping date forward ({diff_days} days to target)...", flush=True)
-                # Click next arrow '>' immediately right of date text
-                next_x = date_info["right"] + 18
-                next_y = date_info["y"] + (date_info["height"] / 2)
+                # Next arrow '>' is located at x=695, y=25
                 try:
-                    page.mouse.click(next_x, next_y)
+                    page.mouse.click(695, 25)
                 except Exception:
                     pass
-                page.evaluate("""() => {
-                    const icons = Array.from(document.querySelectorAll('*'));
-                    const next = icons.find(i => {
-                        const t = (i.innerText || i.textContent || '').trim();
-                        const r = i.getBoundingClientRect();
-                        return (t === 'chevron_right' || t === 'arrow_forward' || t === '>' || t === 'keyboard_arrow_right') && r.top < 100 && r.left > 200;
-                    });
-                    if (next) (next.closest('button') || next).click();
-                }""")
-                page.wait_for_timeout(1200)
+                page.wait_for_timeout(900)
             else:
                 print(f"Stepping date backward ({abs(diff_days)} days to target)...", flush=True)
-                # Click prev arrow '<' immediately left of date text
-                prev_x = max(10, date_info["left"] - 18)
-                prev_y = date_info["y"] + (date_info["height"] / 2)
+                # Prev arrow '<' is located at x=540, y=25
                 try:
-                    page.mouse.click(prev_x, prev_y)
+                    page.mouse.click(540, 25)
                 except Exception:
                     pass
-                page.evaluate("""() => {
-                    const icons = Array.from(document.querySelectorAll('*'));
-                    const prev = icons.find(i => {
-                        const t = (i.innerText || i.textContent || '').trim();
-                        const r = i.getBoundingClientRect();
-                        return (t === 'chevron_left' || t === 'arrow_back' || t === '<' || t === 'keyboard_arrow_left') && r.top < 100 && r.left > 100;
-                    });
-                    if (prev) (prev.closest('button') || prev).click();
-                }""")
-                page.wait_for_timeout(1200)
+                page.wait_for_timeout(900)
     except Exception as exc:
         print(f"Date adjustment warning: {exc}", flush=True)
 
