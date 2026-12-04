@@ -256,7 +256,7 @@ def _open_key_metrics(page: Page, settings: Settings) -> None:
 
 
 def _apply_report_date(page: Page, settings: Settings) -> str:
-    """Ensure Day (D) view is active, adjust date to exact target date, and return target report date."""
+    """Ensure Day (D) view is active, adjust date dynamically to exact target date, and return target report date."""
     now = datetime.now()
     target_dt = now - timedelta(days=1)
     if settings.report_date_mode:
@@ -277,37 +277,42 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
     target_year = target_dt.year
     print(f"Setting report date to exact target: {target_date_str}...", flush=True)
 
-    # 1. Switch to Day view 'D' using exact mouse coordinates (x=747, y=25) + DOM click
+    def click_day_button() -> bool:
+        """Find and click the 'D' view mode button dynamically in the topbar."""
+        return page.evaluate("""() => {
+            const els = Array.from(document.querySelectorAll('header button, header [role="button"], mat-toolbar button, .top-bar button, button, div, span'));
+            const dayEl = els.find(e => {
+                const t = (e.innerText || e.textContent || '').trim();
+                const r = e.getBoundingClientRect();
+                return t === 'D' && r.top < 80 && r.width >= 15 && r.width <= 75 && r.height >= 15;
+            });
+            if (dayEl) {
+                const target = dayEl.closest('button') || dayEl.closest('[role="button"]') || dayEl;
+                target.click();
+                return true;
+            }
+            return false;
+        }""")
+
+    # 1. Switch to Day view 'D' dynamically
     for _ in range(3):
         try:
-            page.mouse.click(747, 25)
-            page.evaluate("""() => {
-                const els = Array.from(document.querySelectorAll('*'));
-                const dayEl = els.find(e => {
-                    const t = (e.innerText || e.textContent || '').trim();
-                    const r = e.getBoundingClientRect();
-                    return t === 'D' && r.top < 60 && r.left >= 710 && r.left <= 780;
-                });
-                if (dayEl) {
-                    const target = dayEl.closest('button') || dayEl.closest('[role="button"]') || dayEl;
-                    target.click();
-                }
-            }""")
-            page.wait_for_timeout(600)
+            click_day_button()
+            page.wait_for_timeout(500)
         except Exception:
             pass
 
-    # 2. Adjust date step-by-step using forward/backward arrows until matching target date
+    # 2. Adjust date step-by-step using dynamic arrow locations relative to the date element
     try:
-        for attempt in range(16):
+        for attempt in range(20):
             date_info = page.evaluate("""() => {
-                const els = Array.from(document.querySelectorAll('*'));
+                const els = Array.from(document.querySelectorAll('header *, mat-toolbar *, .top-bar *, *'));
                 const dateEl = els.find(e => {
                     if (e.children.length > 0) return false;
                     const t = (e.innerText || e.textContent || '').trim();
                     const r = e.getBoundingClientRect();
-                    return r.top < 60 && r.left >= 530 && r.right <= 700 && r.width >= 20 && (
-                        /\\d{1,2}\\s+[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}/.test(t)
+                    return r.top < 80 && r.height >= 10 && r.width >= 25 && (
+                        /\\d{1,2}\\s+[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}/.test(t) || /[—–]/.test(t)
                     );
                 });
                 if (!dateEl) return null;
@@ -324,17 +329,18 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
             }""")
 
             if not date_info:
-                print(f"Attempt {attempt + 1}: Date element not found in topbar range (530-700px)", flush=True)
+                print(f"Attempt {attempt + 1}: Date element not found in topbar", flush=True)
+                click_day_button()
                 page.wait_for_timeout(800)
                 continue
 
             current_date_text = date_info["text"]
             print(f"Attempt {attempt + 1}: visible date = '{current_date_text}'", flush=True)
 
-            # If date still shows a range like "30 Nov—6 Dec '26", re-click D at (x=747, y=25)
+            # If date still shows a range like "30 Nov—6 Dec '26", re-click D
             if "—" in current_date_text or "–" in current_date_text or " - " in current_date_text:
-                print("Visible date is still a week/range; clicking 'D' at (747, 25)...", flush=True)
-                page.mouse.click(747, 25)
+                print("Visible date is still a week/range; re-clicking 'D'...", flush=True)
+                click_day_button()
                 page.wait_for_timeout(800)
                 continue
 
@@ -372,17 +378,21 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
                 break
             elif diff_days > 0:
                 print(f"Stepping date forward ({diff_days} days to target)...", flush=True)
-                # Next arrow '>' is located at x=695, y=25
+                # Next arrow is dynamically located to the right of date element
                 try:
-                    page.mouse.click(695, 25)
+                    next_x = date_info["right"] + 25
+                    next_y = date_info["y"] + (date_info["height"] / 2)
+                    page.mouse.click(next_x, next_y)
                 except Exception:
                     pass
                 page.wait_for_timeout(900)
             else:
                 print(f"Stepping date backward ({abs(diff_days)} days to target)...", flush=True)
-                # Prev arrow '<' is located at x=540, y=25
+                # Prev arrow is dynamically located to the left of date element
                 try:
-                    page.mouse.click(540, 25)
+                    prev_x = date_info["left"] - 25
+                    prev_y = date_info["y"] + (date_info["height"] / 2)
+                    page.mouse.click(prev_x, prev_y)
                 except Exception:
                     pass
                 page.wait_for_timeout(900)
@@ -1013,7 +1023,7 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
 
     total_net = sum(_money_to_float(r.net_revenue) for r in results)
     total_sales = sum(_money_to_float(r.sales) for r in results)
-    total_bills = sum(int(re.sub(r"\D", "", r.bills) or 0) for r in results)
+    total_bills = sum(_clean_int(r.bills) for r in results)
     total_discount = sum(_money_to_float(r.discount) for r in results)
     total_vat = sum(_money_to_float(r.vat) for r in results)
     target = float(settings.sales_target or 67059)
