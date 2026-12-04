@@ -884,6 +884,11 @@ def _money_to_float(value: str) -> float:
     return 0.0
 
 
+def _clean_int(val: str) -> int:
+    digits = re.sub(r"\D", "", str(val or ""))
+    return int(digits) if digits else 0
+
+
 def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: list[ItemMetric], sales_target: float = 67059) -> str:
     """Format WhatsApp report in clean English."""
     lines = [
@@ -894,7 +899,7 @@ def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: li
 
     total_sales = sum(_money_to_float(m.sales) for m in metrics)
     total_net = sum(_money_to_float(m.net_revenue) for m in metrics)
-    total_bills = sum(int(re.sub(r"\D", "", m.bills) or 0) for m in metrics)
+    total_bills = sum(_clean_int(m.bills) for m in metrics)
     total_discount = sum(_money_to_float(m.discount) for m in metrics)
     target_achievement = (total_net / sales_target * 100) if sales_target else 0
     target_gap = total_net - sales_target
@@ -922,7 +927,7 @@ def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: li
             f"Branch: {branch_title}",
             f"Net Sales: {_money_to_float(m.net_revenue):,.2f} SAR",
             f"Gross Sales: {_money_to_float(m.sales):,.2f} SAR",
-            f"Orders (Bills): {int(re.sub(r'\\D', '', m.bills) or 0):,}",
+            f"Orders (Bills): {_clean_int(m.bills):,}",
             f"Average Order Amount: {_money_to_float(m.average_spend):,.2f} SAR",
             f"Discount Amount: {_money_to_float(m.discount):,.2f} SAR",
             f"VAT: {_money_to_float(m.vat):,.2f} SAR",
@@ -1032,7 +1037,7 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
     )
 
     rows = "".join(
-        f"<tr><td><b>{_branch_display_name(m.branch_code)}</b></td><td><b>{_money_to_float(m.net_revenue):,.2f} SAR</b></td><td>{_money_to_float(m.sales):,.2f} SAR</td><td>{int(re.sub(r'\\D', '', m.bills) or 0):,}</td><td>{_money_to_float(m.average_spend):,.2f} SAR</td><td>{_money_to_float(m.discount):,.2f} SAR</td><td>{_money_to_float(m.vat):,.2f} SAR</td></tr>"
+        f"<tr><td><b>{_branch_display_name(m.branch_code)}</b></td><td><b>{_money_to_float(m.net_revenue):,.2f} SAR</b></td><td>{_money_to_float(m.sales):,.2f} SAR</td><td>{_clean_int(m.bills):,}</td><td>{_money_to_float(m.average_spend):,.2f} SAR</td><td>{_money_to_float(m.discount):,.2f} SAR</td><td>{_money_to_float(m.vat):,.2f} SAR</td></tr>"
         for m in results
     )
     total_row = f"""
