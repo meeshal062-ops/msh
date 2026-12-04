@@ -281,10 +281,14 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
     for _ in range(3):
         try:
             page.evaluate("""() => {
-                const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button, [role="button"]'));
-                const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
-                if (dayBtn) {
-                    const target = dayBtn.closest('button') || dayBtn.closest('[role="button"]') || dayBtn;
+                const els = Array.from(document.querySelectorAll('*'));
+                const dayEl = els.find(e => {
+                    const t = (e.innerText || e.textContent || '').trim();
+                    const r = e.getBoundingClientRect();
+                    return t === 'D' && r.top < 100 && r.width > 0 && r.height > 0;
+                });
+                if (dayEl) {
+                    const target = dayEl.closest('button') || dayEl.closest('[role="button"]') || dayEl;
                     target.click();
                     target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
                 }
@@ -297,28 +301,32 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
     try:
         for attempt in range(16):
             date_info = page.evaluate("""() => {
-                const els = Array.from(document.querySelectorAll('header button, header div, header span, .top-bar div, .top-bar span, .header div, .header span, button, span, div'));
+                const els = Array.from(document.querySelectorAll('*'));
                 const dateEl = els.find(e => {
-                    const t = (e.innerText || '').trim();
+                    if (e.children.length > 1) return false;
+                    const t = (e.innerText || e.textContent || '').trim();
                     const r = e.getBoundingClientRect();
-                    return r.top < 100 && r.left >= 70 && r.left <= 850 && r.width >= 30 && (
-                        /[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}/.test(t)
-                    ) && !t.includes('Store Ops') && !t.includes('Key Metrics') && !t.includes('Sign out') && !t.includes('Inventory');
+                    return r.top < 100 && r.left >= 70 && r.left <= 850 && r.width >= 20 && (
+                        /\\d{1,2}\\s+[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}/.test(t)
+                    );
                 });
                 if (!dateEl) return null;
                 const r = dateEl.getBoundingClientRect();
                 return {
-                    text: (dateEl.innerText || '').trim(),
+                    text: (dateEl.innerText || dateEl.textContent || '').trim(),
                     x: r.x,
                     y: r.y,
                     width: r.width,
                     height: r.height,
+                    right: r.right,
+                    left: r.left,
                 };
             }""")
 
             if not date_info:
                 print(f"Attempt {attempt + 1}: Date element not found in top bar", flush=True)
-                break
+                page.wait_for_timeout(1000)
+                continue
 
             current_date_text = date_info["text"]
             print(f"Attempt {attempt + 1}: visible date = '{current_date_text}'", flush=True)
@@ -327,10 +335,14 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
             if "—" in current_date_text or "–" in current_date_text or " - " in current_date_text:
                 print("Visible date is still a week/range; clicking 'D' button...", flush=True)
                 page.evaluate("""() => {
-                    const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button, [role="button"]'));
-                    const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
-                    if (dayBtn) {
-                        const target = dayBtn.closest('button') || dayBtn.closest('[role="button"]') || dayBtn;
+                    const els = Array.from(document.querySelectorAll('*'));
+                    const dayEl = els.find(e => {
+                        const t = (e.innerText || e.textContent || '').trim();
+                        const r = e.getBoundingClientRect();
+                        return t === 'D' && r.top < 100 && r.width > 0 && r.height > 0;
+                    });
+                    if (dayEl) {
+                        const target = dayEl.closest('button') || dayEl.closest('[role="button"]') || dayEl;
                         target.click();
                         target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
                     }
@@ -373,16 +385,16 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
             elif diff_days > 0:
                 print(f"Stepping date forward ({diff_days} days to target)...", flush=True)
                 # Click next arrow '>' immediately right of date text
-                next_x = date_info["x"] + date_info["width"] + 16
+                next_x = date_info["right"] + 18
                 next_y = date_info["y"] + (date_info["height"] / 2)
                 try:
                     page.mouse.click(next_x, next_y)
                 except Exception:
                     pass
                 page.evaluate("""() => {
-                    const icons = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
+                    const icons = Array.from(document.querySelectorAll('*'));
                     const next = icons.find(i => {
-                        const t = (i.innerText || '').trim();
+                        const t = (i.innerText || i.textContent || '').trim();
                         const r = i.getBoundingClientRect();
                         return (t === 'chevron_right' || t === 'arrow_forward' || t === '>' || t === 'keyboard_arrow_right') && r.top < 100 && r.left > 200;
                     });
@@ -392,16 +404,16 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
             else:
                 print(f"Stepping date backward ({abs(diff_days)} days to target)...", flush=True)
                 # Click prev arrow '<' immediately left of date text
-                prev_x = max(10, date_info["x"] - 16)
+                prev_x = max(10, date_info["left"] - 18)
                 prev_y = date_info["y"] + (date_info["height"] / 2)
                 try:
                     page.mouse.click(prev_x, prev_y)
                 except Exception:
                     pass
                 page.evaluate("""() => {
-                    const icons = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
+                    const icons = Array.from(document.querySelectorAll('*'));
                     const prev = icons.find(i => {
-                        const t = (i.innerText || '').trim();
+                        const t = (i.innerText || i.textContent || '').trim();
                         const r = i.getBoundingClientRect();
                         return (t === 'chevron_left' || t === 'arrow_back' || t === '<' || t === 'keyboard_arrow_left') && r.top < 100 && r.left > 100;
                     });
