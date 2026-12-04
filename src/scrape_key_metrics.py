@@ -563,38 +563,50 @@ def _select_branch(page: Page, branch_code: str, all_branch_codes: list[str] | N
 
         opened = False
 
-        # 1. Click the store button in the top bar (top < 100px, left between 70px and 600px)
+        # 1. Direct coordinate click at store button in topbar (x=350, y=25)
         try:
-            opened_js = page.evaluate("""() => {
-                const elements = Array.from(document.querySelectorAll('header button, header div, header span, header [role="button"], mat-toolbar button, .top-bar button, .top-bar div, button, div, span'));
-                const cand = elements.find(el => {
-                    const t = (el.innerText || '').trim();
-                    const r = el.getBoundingClientRect();
-                    return r.top < 100 && r.left >= 70 && r.left <= 600 && r.width >= 35 && r.height >= 18 && (
-                        t.includes('WH') || t.includes('B0') || t.includes('B1') || t.includes('B2') ||
-                        t.includes('B3') || t.includes('B4') || t.includes('B5') || t.includes('B6') ||
-                        t.includes('B7') || t.includes('B8') || t.includes('B9') || t.includes('Al Khobar') ||
-                        t.includes('Hail') || t.includes('Unaizah') || t.includes('Buraidah') ||
-                        t.includes('Break') || t.includes('Store') || t.includes('storefront')
-                    ) && !t.includes('Store Ops') && !t.includes('Key Metrics');
-                });
-                if (cand) {
-                    const btn = cand.closest('button') || cand.closest('[role="button"]') || cand;
-                    btn.click();
-                    return {ok: true, text: (btn.innerText || cand.innerText || '').trim()};
-                }
-                return {ok: false};
-            }""")
-            if opened_js and opened_js.get("ok"):
-                page.wait_for_timeout(1500)
-                body_text = page.locator("body").inner_text(timeout=2000)
-                if any(k in body_text for k in ["Select location", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
-                    opened = True
-                    print(f"{branch_code}: opened selector via topbar store button: {opened_js}", flush=True)
+            page.mouse.click(350, 25)
+            page.wait_for_timeout(1500)
+            body_text = page.locator("body").inner_text(timeout=2000)
+            if any(k in body_text for k in ["Select location", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
+                opened = True
+                print(f"{branch_code}: opened selector via coordinate click (350, 25)", flush=True)
         except Exception:
             pass
 
-        # 2. Try candidate store texts
+        # 2. Click the store button in the top bar (top < 100px, left between 70px and 600px)
+        if not opened:
+            try:
+                opened_js = page.evaluate("""() => {
+                    const elements = Array.from(document.querySelectorAll('header button, header div, header span, header [role="button"], mat-toolbar button, .top-bar button, .top-bar div, button, div, span'));
+                    const cand = elements.find(el => {
+                        const t = (el.innerText || '').trim();
+                        const r = el.getBoundingClientRect();
+                        return r.top < 100 && r.left >= 70 && r.left <= 600 && r.width >= 35 && r.height >= 18 && (
+                            t.includes('WH') || t.includes('B0') || t.includes('B1') || t.includes('B2') ||
+                            t.includes('B3') || t.includes('B4') || t.includes('B5') || t.includes('B6') ||
+                            t.includes('B7') || t.includes('B8') || t.includes('B9') || t.includes('Al Khobar') ||
+                            t.includes('Hail') || t.includes('Unaizah') || t.includes('Buraidah') ||
+                            t.includes('Break') || t.includes('Store') || t.includes('storefront')
+                        ) && !t.includes('Store Ops') && !t.includes('Key Metrics');
+                    });
+                    if (cand) {
+                        const btn = cand.closest('button') || cand.closest('[role="button"]') || cand;
+                        btn.click();
+                        return {ok: true, text: (btn.innerText || cand.innerText || '').trim()};
+                    }
+                    return {ok: false};
+                }""")
+                if opened_js and opened_js.get("ok"):
+                    page.wait_for_timeout(1500)
+                    body_text = page.locator("body").inner_text(timeout=2000)
+                    if any(k in body_text for k in ["Select location", "Stores", "CLOSE", "Close", "Apply", "All", "B60", "B01", "WH005", "Selected "]):
+                        opened = True
+                        print(f"{branch_code}: opened selector via topbar store button: {opened_js}", flush=True)
+            except Exception:
+                pass
+
+        # 3. Try candidate store texts
         if not opened:
             for name_candidate in ["Al Khobar WH", "Al Khobar", "WH005", *all_branch_codes]:
                 try:
