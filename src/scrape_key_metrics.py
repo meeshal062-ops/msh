@@ -975,13 +975,18 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
         _open_key_metrics(page, settings)
 
         for branch_code in branch_codes:
+            print(f"--- Processing {branch_code} ---", flush=True)
+
+            # 1. Ensure Day mode 'D' and set the target date
+            report_date = _apply_report_date(page, settings)
+
             # 2. Select the branch in the store selector
             _select_branch(page, branch_code, branch_codes)
 
-            # 3. Ensure the date for this branch is the exact target date (yesterday)
+            # 3. Verify date is still target date after branch switch
             report_date = _apply_report_date(page, settings)
 
-            # 4. Refresh widgets and wait for data
+            # 4. Refresh widgets and wait for dashboard
             _refresh_and_wait_for_dashboard(page, branch_code)
 
             print(f"{branch_code}: scraping visible dashboard text...", flush=True)
