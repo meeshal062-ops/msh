@@ -256,7 +256,7 @@ def _open_key_metrics(page: Page, settings: Settings) -> None:
 
 
 def _apply_report_date(page: Page, settings: Settings) -> str:
-    """Select the exact report date using the 'Select date' popup modal on each branch."""
+    """Ensure Day (D) view is active, adjust date to exact target date, and return target report date."""
     now = datetime.now()
     target_dt = now - timedelta(days=1)
     if settings.report_date_mode:
@@ -274,161 +274,144 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
                     pass
 
     target_date_str = target_dt.strftime("%Y-%m-%d")
-    target_day = target_dt.day
-    target_month_abbr = target_dt.strftime("%b")
-    target_month_full = target_dt.strftime("%B")
     target_year = target_dt.year
-    print(f"Setting report date via popup to target: {target_date_str} ({target_day} {target_month_abbr} {target_year})...", flush=True)
+    print(f"Setting report date to exact target: {target_date_str}...", flush=True)
 
     # 1. Switch to Day view 'D' if available in period switcher
-    try:
-        page.evaluate("""() => {
-            const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button, [role="button"]'));
-            const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
-            if (dayBtn) {
-                const target = dayBtn.closest('button') || dayBtn.closest('[role="button"]') || dayBtn;
-                target.click();
-            }
-        }""")
-        page.wait_for_timeout(800)
-    except Exception:
-        pass
-
-    # 2. Click on the date text in the top bar to open the 'Select date' popup
-    popup_opened = False
-    try:
-        popup_opened = page.evaluate("""() => {
-            const els = Array.from(document.querySelectorAll('header button, header div, header span, .top-bar button, .top-bar div, .top-bar span, .header button, .header div, .header span, button, div, span'));
-            const dateEl = els.find(e => {
-                const t = (e.innerText || '').trim();
-                const r = e.getBoundingClientRect();
-                return r.top < 100 && r.left >= 70 && r.left <= 850 && r.width >= 35 && (
-                    /[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}/.test(t)
-                ) && !t.includes('Store Ops') && !t.includes('Key Metrics') && !t.includes('Sign out') && !t.includes('Inventory');
-            });
-            if (dateEl) {
-                const clickTarget = dateEl.closest('button') || dateEl.closest('[role="button"]') || dateEl;
-                clickTarget.click();
-                return true;
-            }
-            return false;
-        }""")
-        page.wait_for_timeout(1500)
-    except Exception as exc:
-        print(f"Error clicking date text in header: {exc}", flush=True)
-
-    _debug_dump(page, "after_click_date_header")
-
-    # 3. Inside the 'Select date' / calendar popup:
-    try:
-        # 3a. If 'Yesterday' / 'أمس' preset is available in popup, try clicking it
-        preset_clicked = page.evaluate("""() => {
-            const btns = Array.from(document.querySelectorAll('mat-dialog-container button, [role="dialog"] button, .modal button, md-dialog button, mat-dialog-container div, [role="dialog"] div, span, a'));
-            const targetPreset = btns.find(b => {
-                const t = (b.innerText || '').trim().toLowerCase();
-                const r = b.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && (
-                    t === 'yesterday' || t === 'أمس' || t === 'اليوم السابق'
-                );
-            });
-            if (targetPreset) {
-                targetPreset.click();
-                return true;
-            }
-            return false;
-        }""")
-        print(f"Yesterday preset clicked in popup: {preset_clicked}", flush=True)
-
-        if not preset_clicked:
-            # 3b. Navigate month in calendar if needed (e.g. from Nov to Dec)
-            for _ in range(6):
-                cal_month_info = page.evaluate("""() => {
-                    const els = Array.from(document.querySelectorAll('mat-calendar-header, .mat-calendar-period-button, .mat-calendar-header, .calendar-header, mat-dialog-container, [role="dialog"], resto-date-picker'));
-                    for (const el of els) {
-                        const t = (el.innerText || '').trim();
-                        if (t) return t;
-                    }
-                    return document.body.innerText;
-                }""")
-                
-                if target_month_abbr.lower() in cal_month_info.lower() or target_month_full.lower() in cal_month_info.lower():
-                    print(f"Calendar month matches target: {target_month_abbr}", flush=True)
-                    break
-                else:
-                    print(f"Target month {target_month_abbr} not visible yet; clicking next month in calendar...", flush=True)
-                    page.evaluate("""() => {
-                        const nextBtns = Array.from(document.querySelectorAll('.mat-calendar-next-button, .next-month, button[aria-label*="Next month"], mat-dialog-container button, [role="dialog"] button'));
-                        const btn = nextBtns.find(b => {
-                            const t = (b.innerText || '').trim();
-                            const aria = (b.getAttribute('aria-label') || '').toLowerCase();
-                            return aria.includes('next') || t === 'chevron_right' || t === '>' || t === 'arrow_forward';
-                        });
-                        if (btn) btn.click();
-                    }""")
-                    page.wait_for_timeout(800)
-
-            # 3c. Click the target day number inside the calendar / dialog
-            clicked_day = page.evaluate("""(dayNum) => {
-                const strDay = String(dayNum);
-                const padDay = strDay.padStart(2, '0');
-                
-                const cells = Array.from(document.querySelectorAll('mat-calendar-body-cell, .mat-calendar-body-cell, td, .calendar-day, mat-dialog-container button, [role="dialog"] button, [role="gridcell"]'));
-                const cell = cells.find(c => {
-                    const t = (c.innerText || '').trim();
-                    const r = c.getBoundingClientRect();
-                    return (t === strDay || t === padDay) && r.width > 0 && r.height > 0 && r.top > 50;
-                });
-                if (cell) {
-                    const target = cell.closest('button') || cell.closest('[role="button"]') || cell;
+    for _ in range(3):
+        try:
+            page.evaluate("""() => {
+                const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button, [role="button"]'));
+                const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
+                if (dayBtn) {
+                    const target = dayBtn.closest('button') || dayBtn.closest('[role="button"]') || dayBtn;
                     target.click();
-                    return true;
+                    target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
                 }
-                return false;
-            }""", target_day)
-            print(f"Target day {target_day} clicked in calendar: {clicked_day}", flush=True)
-            page.wait_for_timeout(1000)
+            }""")
+            page.wait_for_timeout(800)
+        except Exception:
+            pass
 
-        # 3d. Click OK / Apply / Save / Ok / موافق button if present in dialog
-        clicked_ok = page.evaluate("""() => {
-            const btns = Array.from(document.querySelectorAll('mat-dialog-container button, [role="dialog"] button, .modal button, md-dialog button, button, [role="button"]'));
-            const okBtn = btns.find(b => {
-                const t = (b.innerText || '').trim().toLowerCase();
-                const r = b.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && (
-                    t === 'ok' || t === 'apply' || t === 'save' || t === 'select' ||
-                    t === 'موافق' || t === 'تطبيق' || t === 'حفظ'
-                );
-            });
-            if (okBtn) {
-                okBtn.click();
-                return true;
-            }
-            return false;
-        }""")
-        print(f"Clicked OK/Apply button in date popup: {clicked_ok}", flush=True)
-        page.wait_for_timeout(1500)
-    except Exception as exc:
-        print(f"Date popup interaction warning: {exc}", flush=True)
-
-    _debug_dump(page, "after_date_popup_applied")
-
-    # 4. Final verification of visible date in top bar
+    # 2. Adjust date step-by-step using forward/backward arrows until matching target date
     try:
-        final_date_text = page.evaluate("""() => {
-            const els = Array.from(document.querySelectorAll('header button, header div, header span, .top-bar div, .top-bar span, .header div, .header span, button, span, div'));
-            const dateEl = els.find(e => {
-                const t = (e.innerText || '').trim();
-                const r = e.getBoundingClientRect();
-                return r.top < 100 && r.left >= 70 && r.left <= 850 && r.width >= 30 && (
-                    /[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}/.test(t)
-                );
-            });
-            return dateEl ? (dateEl.innerText || '').trim() : '';
-        }""")
-        print(f"Final verified header date for branch: '{final_date_text}'", flush=True)
-    except Exception:
-        pass
+        for attempt in range(16):
+            date_info = page.evaluate("""() => {
+                const els = Array.from(document.querySelectorAll('header button, header div, header span, .top-bar div, .top-bar span, .header div, .header span, button, span, div'));
+                const dateEl = els.find(e => {
+                    const t = (e.innerText || '').trim();
+                    const r = e.getBoundingClientRect();
+                    return r.top < 100 && r.left >= 70 && r.left <= 850 && r.width >= 30 && (
+                        /[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}/.test(t)
+                    ) && !t.includes('Store Ops') && !t.includes('Key Metrics') && !t.includes('Sign out') && !t.includes('Inventory');
+                });
+                if (!dateEl) return null;
+                const r = dateEl.getBoundingClientRect();
+                return {
+                    text: (dateEl.innerText || '').trim(),
+                    x: r.x,
+                    y: r.y,
+                    width: r.width,
+                    height: r.height,
+                };
+            }""")
 
+            if not date_info:
+                print(f"Attempt {attempt + 1}: Date element not found in top bar", flush=True)
+                break
+
+            current_date_text = date_info["text"]
+            print(f"Attempt {attempt + 1}: visible date = '{current_date_text}'", flush=True)
+
+            # If date still shows a range like "30 Nov—6 Dec '26", re-click D
+            if "—" in current_date_text or "–" in current_date_text or " - " in current_date_text:
+                print("Visible date is still a week/range; clicking 'D' button...", flush=True)
+                page.evaluate("""() => {
+                    const btns = Array.from(document.querySelectorAll('button, a, div, span, md-button, mat-button, [role="button"]'));
+                    const dayBtn = btns.find(b => (b.innerText || '').trim() === 'D' && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().top < 100);
+                    if (dayBtn) {
+                        const target = dayBtn.closest('button') || dayBtn.closest('[role="button"]') || dayBtn;
+                        target.click();
+                        target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+                    }
+                }""")
+                page.wait_for_timeout(1000)
+                continue
+
+            dt_vis = None
+            m_alpha = re.search(r"(\d{1,2})\s+([A-Za-z]{3})(?:\s*'?(\d{2,4}))?", current_date_text)
+            if m_alpha:
+                day = int(m_alpha.group(1))
+                month_str = m_alpha.group(2)
+                yr = target_year
+                if m_alpha.group(3):
+                    raw_yr = m_alpha.group(3)
+                    yr = int("20" + raw_yr) if len(raw_yr) == 2 else int(raw_yr)
+                try:
+                    dt_vis = datetime.strptime(f"{day} {month_str} {yr}", "%d %b %Y")
+                except Exception:
+                    pass
+            else:
+                m_num = re.search(r"(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})", current_date_text)
+                if m_num:
+                    day = int(m_num.group(1))
+                    month = int(m_num.group(2))
+                    raw_yr = m_num.group(3)
+                    yr = int("20" + raw_yr) if len(raw_yr) == 2 else int(raw_yr)
+                    try:
+                        dt_vis = datetime(yr, month, day)
+                    except Exception:
+                        pass
+
+            if not dt_vis:
+                break
+
+            diff_days = (target_dt.date() - dt_vis.date()).days
+            if diff_days == 0:
+                print(f"Target date verified and matched: {current_date_text} ({target_date_str})", flush=True)
+                break
+            elif diff_days > 0:
+                print(f"Stepping date forward ({diff_days} days to target)...", flush=True)
+                # Click next arrow '>' immediately right of date text
+                next_x = date_info["x"] + date_info["width"] + 16
+                next_y = date_info["y"] + (date_info["height"] / 2)
+                try:
+                    page.mouse.click(next_x, next_y)
+                except Exception:
+                    pass
+                page.evaluate("""() => {
+                    const icons = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
+                    const next = icons.find(i => {
+                        const t = (i.innerText || '').trim();
+                        const r = i.getBoundingClientRect();
+                        return (t === 'chevron_right' || t === 'arrow_forward' || t === '>' || t === 'keyboard_arrow_right') && r.top < 100 && r.left > 200;
+                    });
+                    if (next) (next.closest('button') || next).click();
+                }""")
+                page.wait_for_timeout(1200)
+            else:
+                print(f"Stepping date backward ({abs(diff_days)} days to target)...", flush=True)
+                # Click prev arrow '<' immediately left of date text
+                prev_x = max(10, date_info["x"] - 16)
+                prev_y = date_info["y"] + (date_info["height"] / 2)
+                try:
+                    page.mouse.click(prev_x, prev_y)
+                except Exception:
+                    pass
+                page.evaluate("""() => {
+                    const icons = Array.from(document.querySelectorAll('mat-icon, button, div, span'));
+                    const prev = icons.find(i => {
+                        const t = (i.innerText || '').trim();
+                        const r = i.getBoundingClientRect();
+                        return (t === 'chevron_left' || t === 'arrow_back' || t === '<' || t === 'keyboard_arrow_left') && r.top < 100 && r.left > 100;
+                    });
+                    if (prev) (prev.closest('button') || prev).click();
+                }""")
+                page.wait_for_timeout(1200)
+    except Exception as exc:
+        print(f"Date adjustment warning: {exc}", flush=True)
+
+    _debug_dump(page, "after_date_verified")
     return target_date_str
 
 def _dismiss_onboarding_if_present(page: Page) -> None:
