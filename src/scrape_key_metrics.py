@@ -279,20 +279,21 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
 
     def click_day_button() -> bool:
         """Find and click the 'D' view mode button dynamically in the topbar."""
-        return page.evaluate("""() => {
-            const els = Array.from(document.querySelectorAll('header button, header [role="button"], mat-toolbar button, .top-bar button, button, div, span'));
+        res = page.evaluate("""() => {
+            const els = Array.from(document.querySelectorAll('mat-button-toggle, button, [role="button"], div, span, a'));
             const dayEl = els.find(e => {
                 const t = (e.innerText || e.textContent || '').trim();
                 const r = e.getBoundingClientRect();
-                return t === 'D' && r.top < 80 && r.width >= 15 && r.width <= 75 && r.height >= 15;
+                return t === 'D' && r.top < 80 && r.width >= 12 && r.width <= 75 && r.height >= 12;
             });
             if (dayEl) {
-                const target = dayEl.closest('button') || dayEl.closest('[role="button"]') || dayEl;
+                const target = dayEl.closest('button') || dayEl.closest('mat-button-toggle') || dayEl.closest('[role="button"]') || dayEl;
                 target.click();
-                return true;
+                return {ok: true, x: target.getBoundingClientRect().x, y: target.getBoundingClientRect().y};
             }
-            return false;
+            return {ok: false};
         }""")
+        return bool(res and res.get("ok"))
 
     # 1. Switch to Day view 'D' dynamically
     for _ in range(3):
@@ -304,16 +305,18 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
 
     # 2. Adjust date step-by-step using dynamic arrow locations relative to the date element
     try:
-        for attempt in range(20):
+        for attempt in range(25):
             date_info = page.evaluate("""() => {
                 const els = Array.from(document.querySelectorAll('header *, mat-toolbar *, .top-bar *, *'));
                 const dateEl = els.find(e => {
                     if (e.children.length > 0) return false;
                     const t = (e.innerText || e.textContent || '').trim();
                     const r = e.getBoundingClientRect();
-                    return r.top < 80 && r.height >= 10 && r.width >= 25 && (
-                        /\\d{1,2}\\s+[A-Za-z]{3}/.test(t) || /\\d{1,2}[/-]\\d{1,2}/.test(t) || /[—–]/.test(t)
-                    );
+                    const hasMonth = /\\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\b/i.test(t);
+                    const hasDateDigits = /\\d{1,2}/.test(t);
+                    const hasRange = /[—–]/.test(t);
+                    const isStore = t.includes('B60') || t.includes('B63') || t.includes('B45') || t.includes('B26') || t.includes('B105') || t.includes('WH') || t.includes('King') || t.includes('Hwy') || t.includes('Rehab') || t.includes('Farm') || t.includes('Unaizah') || t.includes('Buraidah') || t.includes('Hail') || t.includes('Store');
+                    return r.top < 80 && r.height >= 10 && r.width >= 20 && !isStore && ((hasMonth && hasDateDigits) || hasRange || /\\b\\d{1,2}[/-]\\d{1,2}/.test(t));
                 });
                 if (!dateEl) return null;
                 const r = dateEl.getBoundingClientRect();
@@ -370,7 +373,9 @@ def _apply_report_date(page: Page, settings: Settings) -> str:
                         pass
 
             if not dt_vis:
-                break
+                print(f"Attempt {attempt + 1}: Could not parse visible date '{current_date_text}'", flush=True)
+                page.wait_for_timeout(800)
+                continue
 
             diff_days = (target_dt.date() - dt_vis.date()).days
             if diff_days == 0:
