@@ -924,14 +924,12 @@ def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: li
         "",
     ]
 
-    total_sales = sum(_money_to_float(m.sales) for m in metrics)
     total_net = sum(_money_to_float(m.net_revenue) for m in metrics)
     total_bills = sum(_clean_int(m.bills) for m in metrics)
-    total_discount = sum(_money_to_float(m.discount) for m in metrics)
     target_achievement = (total_net / sales_target * 100) if sales_target else 0
     target_gap = total_net - sales_target
 
-    if total_sales or total_net:
+    if total_net:
         lines.extend([
             "Overall Summary",
             f"Total Net Sales: {total_net:,.2f} SAR",
@@ -939,7 +937,6 @@ def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: li
             f"Target Achievement: {target_achievement:.2f}%",
             f"Target Gap: {target_gap:+,.2f} SAR",
             f"Total Orders (Bills): {total_bills:,}",
-            f"Total Discount: {total_discount:,.2f} SAR",
             "",
             "=" * 34,
         ])
@@ -953,11 +950,8 @@ def _format_plain_text(report_date: str, metrics: list[BranchMetrics], items: li
         lines.extend([
             f"Branch: {branch_title}",
             f"Net Sales: {_money_to_float(m.net_revenue):,.2f} SAR",
-            f"Gross Sales: {_money_to_float(m.sales):,.2f} SAR",
             f"Orders (Bills): {_clean_int(m.bills):,}",
             f"Average Order Amount: {_money_to_float(m.average_spend):,.2f} SAR",
-            f"Discount Amount: {_money_to_float(m.discount):,.2f} SAR",
-            f"VAT: {_money_to_float(m.vat):,.2f} SAR",
         ])
         branch_items = by_branch_items.get(m.branch_code, [])
         if branch_items:
@@ -1064,18 +1058,16 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
     )
 
     rows = "".join(
-        f"<tr><td><b>{_branch_display_name(m.branch_code)}</b></td><td><b>{_money_to_float(m.net_revenue):,.2f} SAR</b></td><td>{_money_to_float(m.sales):,.2f} SAR</td><td>{_clean_int(m.bills):,}</td><td>{_money_to_float(m.average_spend):,.2f} SAR</td><td>{_money_to_float(m.discount):,.2f} SAR</td><td>{_money_to_float(m.vat):,.2f} SAR</td></tr>"
+        f"<tr><td><b>{_branch_display_name(m.branch_code)}</b></td><td><b>{_money_to_float(m.net_revenue):,.2f} SAR</b></td><td>{_clean_int(m.bills):,}</td><td>{_money_to_float(m.average_spend):,.2f} SAR</td></tr>"
         for m in results
     )
+    avg_total = (total_net / total_bills) if total_bills else 0.0
     total_row = f"""
         <tr style="font-weight: bold; background: #ecfdf5;">
           <td>Total</td>
           <td>{total_net:,.2f} SAR</td>
-          <td>{total_sales:,.2f} SAR</td>
           <td>{total_bills:,}</td>
-          <td>-</td>
-          <td>{total_discount:,.2f} SAR</td>
-          <td>{total_vat:,.2f} SAR</td>
+          <td>{avg_total:,.2f} SAR</td>
         </tr>
     """
     html = f"""
@@ -1111,11 +1103,8 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
         <tr style="background:#f3f4f6;">
           <th>Branch</th>
           <th>Net Sales</th>
-          <th>Gross Sales</th>
           <th>Orders (Bills)</th>
           <th>Avg. Order</th>
-          <th>Discount</th>
-          <th>VAT</th>
         </tr>
         {rows}
         {total_row}
