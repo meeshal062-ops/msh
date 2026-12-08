@@ -1,11 +1,9 @@
 name: Syrve Sales Report Backup Schedule
 
 on:
-  # Backup reliability mode with offset minutes.
-  # Same daily cache marker/concurrency group prevents duplicate reports.
   schedule:
-    # Every 10 minutes offset by 5 minutes. Preflight skips before 10 AM Riyadh.
-    - cron: "5,15,25,35,45,55 * * * *"
+    # Backup schedule offset by 5 minutes between 10 AM and 3 PM Riyadh
+    - cron: "5,20,35,50 7,8,9,10,11,12 * * *"
   workflow_dispatch:
 
 concurrency:

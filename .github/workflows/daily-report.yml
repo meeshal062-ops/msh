@@ -1,11 +1,9 @@
 name: Syrve Key Metrics Report
 
 on:
-  # Reliability mode: GitHub schedule can skip random runs, so we create frequent attempts.
-  # The workflow itself sends only once per business day, and only after 10:00 AM Asia/Riyadh.
   schedule:
-    # Every 10 minutes, 24/7. Preflight skips before 10 AM Riyadh; daily cache prevents duplicates.
-    - cron: "*/10 * * * *"
+    # Daily scheduled runs starting at 10:00 AM Riyadh (07:00 UTC) with catch-up retries
+    - cron: "0,15,30,45 7,8,9,10,11,12 * * *"
   workflow_dispatch:
     inputs:
       target_date:
