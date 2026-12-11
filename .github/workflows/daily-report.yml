@@ -2,11 +2,9 @@ name: Syrve Key Metrics Report
 
 on:
   schedule:
-    # 10:00 AM Asia/Riyadh (07:00 UTC) with reliable staggered catch-up triggers
-    - cron: "0 7 * * *"
-    - cron: "30 7 * * *"
-    - cron: "0 8 * * *"
-    - cron: "0 9 * * *"
+    # Multi-pulse morning schedule (every 20 minutes from 9:00 AM to 3:00 PM Riyadh / 06:00 to 12:00 UTC)
+    # Deduplication cache guarantees it sends exactly once per business day on the first available pulse.
+    - cron: "0,20,40 6,7,8,9,10,11,12 * * *"
   workflow_dispatch:
     inputs:
       target_date:
