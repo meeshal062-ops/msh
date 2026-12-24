@@ -829,9 +829,15 @@ def _extract_metrics(text: str, branch_code: str, raw_text_path: Path) -> Branch
     return BranchMetrics(
         branch_code=branch_code,
         sales=_value_after_label(text, ["SALES", "Sales", "المبيعات", "إجمالي المبيعات"]),
-        net_revenue=_value_after_label(text, ["NET REVENUE", "Net Revenue", "Net sales", "Net Sales", "صافي الإيرادات"]),
+        net_revenue=_value_after_label(text, [
+            "SALES EXCL. VAT", "Sales Excl. VAT", "Sales excl. VAT", "SALES EXCL VAT", "Sales Excl VAT",
+            "NET REVENUE", "Net Revenue", "Net sales", "Net Sales", "صافي المبيعات", "صافي الإيرادات", "المبيعات بدون ضريبة"
+        ]),
         bills=_value_after_label(text, ["BILLS", "Bills", "Orders", "الفواتير", "عدد الفواتير"]),
-        average_spend=_value_after_label(text, ["AVERAGE SPEND", "Average spend", "Avg spend", "Avg. spend", "متوسط الإنفاق"]),
+        average_spend=_value_after_label(text, [
+            "AVERAGE SPEND EXCL. VAT", "Average Spend Excl. VAT", "Average spend excl. VAT", "AVERAGE SPEND EXCL VAT", "Average Spend Excl VAT",
+            "AVERAGE SPEND", "Average spend", "Avg spend", "Avg. spend", "متوسط الإنفاق", "متوسط الفاتورة"
+        ]),
         vat=_value_after_label(text, ["VAT", "Tax", "ضريبة القيمة المضافة", "الضريبة"]),
         discount=_value_after_label(text, ["DISCOUNTS", "Discounts", "Discount", "الخصم", "خصم", "خصومات"]),
         raw_text_file=str(raw_text_path),
