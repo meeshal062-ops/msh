@@ -29,6 +29,7 @@ class Settings:
     branch_codes: str = _get("BRANCH_CODES", "B60,B63,B45,B26,B105")
     report_date_mode: str = _get("REPORT_DATE_MODE", "yesterday")
     sales_target: float = float(_get("SALES_TARGET", "67059") or "67059")
+    report_delivery_mode: str = _get("REPORT_DELIVERY_MODE", "external").strip().lower()
 
     # إعدادات البريد الإلكتروني
     email_enabled: bool = _bool("EMAIL_ENABLED", "false")
@@ -48,7 +49,10 @@ class Settings:
 
 
 def validate(settings: Settings) -> None:
-    if not settings.whatsapp_enabled and not settings.email_enabled:
+    if settings.report_delivery_mode not in {"external", "muse"}:
+        raise RuntimeError("REPORT_DELIVERY_MODE must be 'external' or 'muse'.")
+
+    if settings.report_delivery_mode != "muse" and not settings.whatsapp_enabled and not settings.email_enabled:
         raise RuntimeError(
             "No primary delivery channel is enabled. Enable WhatsApp or email; "
             "email fallback alone cannot deliver the report."

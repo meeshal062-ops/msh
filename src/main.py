@@ -40,6 +40,11 @@ def main() -> None:
     pdf_file = build_pdf_report(html, output_dir, "sales_dashboard.pdf")
     print(f"PDF dashboard generated: {pdf_file}")
 
+    if settings.report_delivery_mode == "muse":
+        print("Report summary is ready for Muse WhatsApp delivery.")
+        print(plain_text)
+        return
+
     whatsapp_error = None
     whatsapp_sent = False
 
