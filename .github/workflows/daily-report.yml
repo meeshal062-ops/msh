@@ -73,18 +73,10 @@ jobs:
           BRANCH_CODES: ${{ secrets.BRANCH_CODES }}
           REPORT_DATE_MODE: ${{ github.event.inputs.target_date || secrets.REPORT_DATE_MODE || 'yesterday' }}
           SALES_TARGET: ${{ secrets.SALES_TARGET }}
-          WHATSAPP_ENABLED: ${{ secrets.WHATSAPP_ENABLED }}
-          WATS_API_URL: ${{ secrets.WATS_API_URL }}
-          WATS_API_TOKEN: ${{ secrets.WATS_API_TOKEN }}
-          WATS_TO: ${{ secrets.WATS_TO }}
-          EMAIL_ENABLED: ${{ secrets.EMAIL_ENABLED }}
-          EMAIL_FALLBACK_ENABLED: ${{ secrets.EMAIL_FALLBACK_ENABLED }}
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          REPORT_DELIVERY_MODE: "muse"
+          WHATSAPP_ENABLED: "false"
+          EMAIL_ENABLED: "false"
+          EMAIL_FALLBACK_ENABLED: "false"
           PYTHONUNBUFFERED: "1"
         run: python -u src/main.py
 
