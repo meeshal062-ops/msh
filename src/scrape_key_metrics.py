@@ -99,6 +99,44 @@ def _extract_metrics(text: str, branch_code: str, raw_text_path: Path) -> Branch
     )
 
 
+def _dismiss_onboarding(page: Page) -> None:
+    """Dismiss Syrve welcome / menu-update dialogs that block the dashboard."""
+    for _ in range(12):
+        try:
+            body_text = page.locator("body").inner_text(timeout=3000)
+        except Exception:
+            return
+        if "Menu Updated" not in body_text and "Welcome," not in body_text:
+            return
+
+        clicked = False
+        for label in ("Next", "Skip", "Done", "Finish", "Got it", "Close", "التالي", "تخطي", "إغلاق", "تم"):
+            button = page.locator(f"button:has-text('{label}')").first
+            try:
+                if button.is_visible(timeout=500):
+                    print(f"Dismissing Syrve onboarding dialog with '{label}'...", flush=True)
+                    button.click(timeout=5000)
+                    page.wait_for_timeout(1200)
+                    clicked = True
+                    break
+            except Exception:
+                continue
+
+        if not clicked:
+            close_button = page.locator("[aria-label='Close'], [aria-label='close']").first
+            try:
+                if close_button.is_visible(timeout=500):
+                    close_button.click(timeout=5000)
+                    page.wait_for_timeout(1200)
+                    clicked = True
+            except Exception:
+                pass
+
+        if not clicked:
+            print("Syrve onboarding dialog is visible but no dismiss button was found.", flush=True)
+            return
+
+
 def _login_if_needed(page: Page, settings: Settings) -> None:
     print(f"Navigating to {settings.syrve_url}...", flush=True)
     page.goto(settings.syrve_url, wait_until="networkidle", timeout=60000)
@@ -113,6 +151,12 @@ def _login_if_needed(page: Page, settings: Settings) -> None:
         page.wait_for_timeout(8000)
         if page.locator("input[type='password']").first.is_visible(timeout=3000):
             raise RuntimeError("Syrve login did not complete; the login form is still visible.")
+
+    _dismiss_onboarding(page)
+    # Reload the dashboard after dismissing onboarding so branch/date controls load.
+    page.goto(settings.syrve_url, wait_until="networkidle", timeout=60000)
+    page.wait_for_timeout(3000)
+    _dismiss_onboarding(page)
 
 
 def _apply_report_date(page: Page, settings: Settings) -> str:
@@ -251,11 +295,21 @@ def scrape_key_metrics(settings: Settings, output_dir: Path) -> tuple[Path, str,
         _login_if_needed(page, settings)
 
         for branch_code in branch_codes:
+            _dismiss_onboarding(page)
             _select_branch(page, branch_code, branch_codes)
             report_date = _apply_report_date(page, settings)
             page.wait_for_timeout(3000)
 
             text = page.locator("body").inner_text()
+            if "Menu Updated" in text or "Welcome," in text:
+                _dismiss_onboarding(page)
+                page.goto(settings.syrve_url, wait_until="networkidle", timeout=60000)
+                page.wait_for_timeout(3000)
+                _dismiss_onboarding(page)
+                _select_branch(page, branch_code, branch_codes)
+                report_date = _apply_report_date(page, settings)
+                page.wait_for_timeout(3000)
+                text = page.locator("body").inner_text()
             raw_text_path = output_dir / f"raw_text_{branch_code}.txt"
             raw_text_path.write_text(text, encoding="utf-8")
             metrics = _extract_metrics(text, branch_code, raw_text_path)
