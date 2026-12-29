@@ -2,9 +2,9 @@ name: Syrve Key Metrics Report
 
 on:
   schedule:
-    # Multi-pulse morning schedule (every 20 minutes from 9:00 AM to 3:00 PM Riyadh / 06:00 to 12:00 UTC)
-    # Deduplication cache guarantees it sends exactly once per business day on the first available pulse.
-    - cron: "0,20,40 6,7,8,9,10,11,12 * * *"
+    # GitHub cron is UTC: 06:03-12:43 UTC = 09:03-15:43 Asia/Riyadh.
+    # Offset from :00/:20/:40 to reduce scheduled-run congestion.
+    - cron: "3,23,43 6,7,8,9,10,11,12 * * *"
   workflow_dispatch:
     inputs:
       target_date:
@@ -16,10 +16,13 @@ concurrency:
   group: syrve-daily-report
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   report:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -52,11 +55,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
         if: github.event_name != 'schedule' || steps.sent-cache.outputs.cache-hit != 'true'
         run: |
-          python -m pip install --upgrade pip
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
@@ -66,18 +70,13 @@ jobs:
           SYRVE_URL: ${{ secrets.SYRVE_URL }}
           SYRVE_USERNAME: ${{ secrets.SYRVE_USERNAME }}
           SYRVE_PASSWORD: ${{ secrets.SYRVE_PASSWORD }}
-          SYRVE_MAIN_MENU_TEXT: ${{ secrets.SYRVE_MAIN_MENU_TEXT }}
-          SYRVE_REPORTS_SECTION_TEXT: ${{ secrets.SYRVE_REPORTS_SECTION_TEXT }}
-          SYRVE_REPORT_NAME: ${{ secrets.SYRVE_REPORT_NAME }}
           BRANCH_CODES: ${{ secrets.BRANCH_CODES }}
           REPORT_DATE_MODE: ${{ github.event.inputs.target_date || secrets.REPORT_DATE_MODE || 'yesterday' }}
           SALES_TARGET: ${{ secrets.SALES_TARGET }}
-
           WHATSAPP_ENABLED: ${{ secrets.WHATSAPP_ENABLED }}
           WATS_API_URL: ${{ secrets.WATS_API_URL }}
           WATS_API_TOKEN: ${{ secrets.WATS_API_TOKEN }}
           WATS_TO: ${{ secrets.WATS_TO }}
-
           EMAIL_ENABLED: ${{ secrets.EMAIL_ENABLED }}
           EMAIL_FALLBACK_ENABLED: ${{ secrets.EMAIL_FALLBACK_ENABLED }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
@@ -109,3 +108,4 @@ jobs:
           name: syrve-report-output
           path: output/
           if-no-files-found: ignore
+          retention-days: 7
