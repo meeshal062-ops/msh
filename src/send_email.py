@@ -1,7 +1,8 @@
-from pathlib import Path
 import mimetypes
 import smtplib
 from email.message import EmailMessage
+from pathlib import Path
+
 from config import Settings
 
 
@@ -25,7 +26,7 @@ def send_email(settings: Settings, subject: str, html_body: str, attachment: Pat
         filename=attachment.name,
     )
 
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port) as smtp:
+    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30) as smtp:
         smtp.starttls()
         smtp.login(settings.smtp_username, settings.smtp_password)
         smtp.send_message(msg)

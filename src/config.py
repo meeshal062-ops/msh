@@ -1,12 +1,15 @@
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 from dotenv import load_dotenv
 
 load_dotenv()
 
 
 def _get(name: str, default: str = "") -> str:
-    return os.getenv(name, default).strip()
+    # GitHub Actions passes a missing secret as an empty string. Treat a
+    # blank value the same as a missing one so defaults still apply.
+    value = os.getenv(name, "").strip()
+    return value or default
 
 
 def _bool(name: str, default: str = "false") -> bool:
@@ -15,7 +18,7 @@ def _bool(name: str, default: str = "false") -> bool:
 
 @dataclass(frozen=True)
 class Settings:
-    # Syrve
+    # إعدادات Syrve
     syrve_url: str = _get("SYRVE_URL", "https://half-million-co.syrve.app/storeops/index.html#/rgm/dashboard/185485")
     syrve_username: str = _get("SYRVE_USERNAME")
     syrve_password: str = _get("SYRVE_PASSWORD")
@@ -24,12 +27,10 @@ class Settings:
     syrve_reports_section_text: str = _get("SYRVE_REPORTS_SECTION_TEXT", "التقارير")
     syrve_report_name: str = _get("SYRVE_REPORT_NAME", "Key Metrics")
     branch_codes: str = _get("BRANCH_CODES", "B60,B63,B45,B26,B105")
-    report_date_mode: str = _get("REPORT_DATE_MODE", "yesterday")  # today or yesterday
+    report_date_mode: str = _get("REPORT_DATE_MODE", "yesterday")
     sales_target: float = float(_get("SALES_TARGET", "67059") or "67059")
 
-    # Email is optional.
-    # EMAIL_ENABLED=true sends email every successful run.
-    # EMAIL_FALLBACK_ENABLED=true sends email only if WhatsApp delivery fails.
+    # إعدادات البريد الإلكتروني
     email_enabled: bool = _bool("EMAIL_ENABLED", "false")
     email_fallback_enabled: bool = _bool("EMAIL_FALLBACK_ENABLED", "false")
     smtp_host: str = _get("SMTP_HOST")
@@ -39,7 +40,7 @@ class Settings:
     email_from: str = _get("EMAIL_FROM")
     email_to: str = _get("EMAIL_TO")
 
-    # WhatsApp via your custom Wats API
+    # إعدادات الواتساب
     whatsapp_enabled: bool = _bool("WHATSAPP_ENABLED", "true")
     wats_api_url: str = _get("WATS_API_URL", "https://wats-saas.duckdns.org/api/v1/send")
     wats_api_token: str = _get("WATS_API_TOKEN")
@@ -47,9 +48,14 @@ class Settings:
 
 
 def validate(settings: Settings) -> None:
-    missing = []
+    if not settings.whatsapp_enabled and not settings.email_enabled:
+        raise RuntimeError(
+            "No primary delivery channel is enabled. Enable WhatsApp or email; "
+            "email fallback alone cannot deliver the report."
+        )
 
-    for key in ["syrve_username", "syrve_password"]:
+    missing = []
+    for key in ["syrve_url", "syrve_username", "syrve_password", "branch_codes"]:
         if not getattr(settings, key):
             missing.append(key.upper())
 

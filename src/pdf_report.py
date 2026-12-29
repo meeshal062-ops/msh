@@ -3,7 +3,6 @@ from playwright.sync_api import sync_playwright
 
 
 def build_pdf_report(html_body: str, output_dir: Path, filename: str = "sales_dashboard.pdf") -> Path:
-    """Render the HTML report into a polished PDF dashboard."""
     output_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = output_dir / filename
 
